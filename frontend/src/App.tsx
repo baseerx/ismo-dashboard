@@ -58,6 +58,7 @@ import IndividualDetailLeaveReport from "./pages/Leaves/IndividualDetailLeaveRep
 import EachLeaveDetail from "./pages/Leaves/EachLeaveDetail";
 import TotalAbsent from "./pages/Attendance/TotalAbsent";
 import DetailedAbsentReport from "./pages/Attendance/DetailedAbsentReport";
+import FrequentAbsentees from "./pages/Attendance/FrequentAbsentees";
 import SectionMonthlyReport from "./pages/Attendance/SectionMonthlyReport";
 import MonthlyAttendanceReport from "./pages/Attendance/MonthlyAttendanceReport";
 import JobApplicationsReport from "./pages/Jobs/JobApplicationsReports";
@@ -109,6 +110,10 @@ export default function App() {
               <Route
                 path="/attendance/detailed-absent-report"
                 element={<DetailedAbsentReport />}
+              />
+              <Route
+                path="/attendance/frequent-absentees"
+                element={<FrequentAbsentees />}
               />
               <Route path="/attendance/shifts" element={<ShiftAttendance />} />
               <Route

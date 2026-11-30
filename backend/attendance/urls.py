@@ -1,5 +1,5 @@
 from django.urls import path
-from . import manual_entry, my_report
+from . import absence, manual_entry, my_report
 from .views import AttendanceView
 
 urlpatterns = [
@@ -16,7 +16,9 @@ urlpatterns = [
     path('detailed/', AttendanceView.attendance_detailed),
     path('team-level/', AttendanceView.attendance_team_level),
     path('total-absent/', AttendanceView.attendance_total_absent),
-    path('detailed-absent-report/', AttendanceView.attendance_detailed_absent_report),
+    # Section-by-day absence counts, and the employees most often absent (absence.py).
+    path('detailed-absent-report/', absence.detailed_absent_report),
+    path('frequent-absentees/', absence.frequent_absentees),
     path('individual-user/', AttendanceView.attendance_individual_user),
     # My Detailed Attendance Report: the signed-in employee only (from the token).
     path('my-detailed/', my_report.my_detailed_report),
