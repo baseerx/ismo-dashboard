@@ -202,7 +202,7 @@ def attendance_day(
             arrival = snapshot.get("late_status")
             parts.append(
                 f"First check-in **{checkin}**"
-                + (f" ({arrival.lower()} against the 08:30 deadline)." if arrival != "-" else ".")
+                + (f" ({arrival.lower()} against the check-in deadline)." if arrival != "-" else ".")
             )
         else:
             parts.append("No check-in punch was recorded.")

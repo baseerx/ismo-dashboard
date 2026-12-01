@@ -12,7 +12,7 @@ FY_START_MONTH = 7
 WEEKEND_DAYS = (5, 6)
 
 # The standard working day the dashboard assesses attendance against.
-CHECK_IN_DEADLINE = "08:30"
+CHECK_IN_DEADLINE = "08:30:59"  # late from 08:31:00 (since 2 Dec 2026)
 CHECK_OUT_DEADLINE = "16:00"
 
 

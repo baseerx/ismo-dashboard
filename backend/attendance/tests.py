@@ -268,3 +268,22 @@ class ShortLeaveAverageTests(TestCase):
             day("2026-10-07", "10:00:00", "16:00:00", short_leave=("08:00", "10:00")),
         ])
         self.assertEqual((row["avg_checkin"], row["avg_worked"], row["avg_days"]), ("08:00:00", "08:00:00", 2))
+
+
+class CheckInDeadlineTests(TestCase):
+    """Late means after 08:30:59 from 2 December 2026; after 08:30:00 before it."""
+
+    def late(self, stamp):
+        from datetime import datetime
+        from .rules import is_late
+        return is_late(datetime.strptime(stamp, "%Y-%m-%d %H:%M:%S"))
+
+    def test_the_whole_0830_minute_is_on_time_from_the_change(self):
+        self.assertFalse(self.late("2026-12-02 08:30:00"))
+        self.assertFalse(self.late("2026-12-02 08:30:59"))
+        self.assertTrue(self.late("2026-12-02 08:31:00"))
+
+    def test_days_before_the_change_keep_the_old_cutoff(self):
+        self.assertFalse(self.late("2026-12-01 08:30:00"))
+        self.assertTrue(self.late("2026-12-01 08:30:01"))
+        self.assertTrue(self.late("2026-12-01 08:30:59"))

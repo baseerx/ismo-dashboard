@@ -15,6 +15,7 @@ from db import SessionLocal
 from leaves.models import LeaveModel
 from leaves.views import as_time, short_leave_hours
 from holidays.models import Holiday
+from .rules import check_in_deadline as check_in_deadline_for, CHECK_OUT_DEADLINE
 
 load_dotenv()  # Load environment variables from .env file
 
@@ -218,8 +219,7 @@ def section_day_records(session, params, section_filter):
 
     rows = session.execute(query, params).fetchall()
 
-    check_in_deadline = time(8, 30)
-    check_out_deadline = time(16, 0)
+    check_out_deadline = CHECK_OUT_DEADLINE
     today = datetime.now().date()
 
     for row in rows:
@@ -228,7 +228,7 @@ def section_day_records(session, params, section_filter):
 
         # An approved short leave's hours are exempt from the late / early marks.
         day_check_in_deadline, day_check_out_deadline = short_leave_deadlines(
-            check_in_deadline, check_out_deadline,
+            check_in_deadline_for(row.the_date), check_out_deadline,
             row.short_leave_start, row.short_leave_end,
         )
 
@@ -724,10 +724,10 @@ class AttendanceView:
             rows = result.fetchall()  # Ensure results are consumed before issuing new queries
             flag = 'Absent'
             for row in rows:
-                check_in_deadline=time(8,30)
-                check_out_deadline=time(16,0)
+                check_out_deadline = CHECK_OUT_DEADLINE
                 if row.status == 'Checked In':
                     punch_time = row.timestamp.time() if row.timestamp else None
+                    check_in_deadline = check_in_deadline_for(row.timestamp)
                     if punch_time and punch_time > check_in_deadline:
                         late_status = 'Late'
                     else:
@@ -854,10 +854,10 @@ class AttendanceView:
             rows = result.fetchall()
             for row in rows:
                 flag = 'Absent'
-                check_in_deadline = time(8, 30)
-                check_out_deadline = time(16, 0)
+                check_out_deadline = CHECK_OUT_DEADLINE
                 if row.status == 'Checked In':
                     punch_time = row.timestamp.time() if row.timestamp else None
+                    check_in_deadline = check_in_deadline_for(row.timestamp)
                     if punch_time and punch_time > check_in_deadline:
                         late_status = 'Late'
                     else:
@@ -1867,8 +1867,7 @@ class AttendanceView:
 
             rows = session.execute(query, params).fetchall()
 
-            check_in_deadline = time(8, 30)
-            check_out_deadline = time(16, 0)
+            check_out_deadline = CHECK_OUT_DEADLINE
             today = datetime.now().date()
 
             days = []
@@ -1884,7 +1883,7 @@ class AttendanceView:
                 # An approved short leave's hours are exempt from the late /
                 # early marks.
                 day_check_in_deadline, day_check_out_deadline = short_leave_deadlines(
-                    check_in_deadline, check_out_deadline,
+                    check_in_deadline_for(the_date), check_out_deadline,
                     row.short_leave_start, row.short_leave_end,
                 )
 
@@ -2684,7 +2683,7 @@ GROUP BY Shift_Name;
             short_end = short_leave.end_time if short_leave else None
 
             check_in_deadline, check_out_deadline = short_leave_deadlines(
-                time(8, 30), time(16, 0), short_start, short_end,
+                check_in_deadline_for(today), CHECK_OUT_DEADLINE, short_start, short_end,
             )
 
             late_status = "-"

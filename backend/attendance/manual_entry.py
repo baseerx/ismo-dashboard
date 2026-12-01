@@ -25,6 +25,7 @@ from jobs.permissions import _has_menu_right, identity_from_request
 from users.models import Employees
 
 from .models import Attendance, AttendanceManualEdit
+from .rules import CHECK_OUT_DEADLINE, check_in_deadline
 
 logger = logging.getLogger(__name__)
 
@@ -33,9 +34,8 @@ PAGE_URI = "/attendance/manual-entry"
 CHECK_IN = "Checked In"
 CHECK_OUTS = ("Checked Out", "Early Checked Out")
 
-# The device's own rules for its marks.
-LATE_AFTER = time(8, 30)
-EARLY_BEFORE = time(16, 0)
+# The device's own rules for its marks (see rules.py).
+EARLY_BEFORE = CHECK_OUT_DEADLINE
 
 MIN_REASON = 5
 MAX_REASON = 300
@@ -231,7 +231,7 @@ def manual_entry_save(request):
 
         if new_in is not None:
             moment = datetime.combine(work_date, new_in)
-            mark = "late" if new_in > LATE_AFTER else "on time"
+            mark = "late" if new_in > check_in_deadline(work_date) else "on time"
             if check_in:
                 check_in.timestamp, check_in.lateintime = moment, mark
                 check_in.save(update_fields=["timestamp", "lateintime"])

@@ -29,7 +29,11 @@ from app.hr.calendar import (
 
 logger = logging.getLogger(__name__)
 
-CHECK_IN_DEADLINE = time(8, 30)
+# Late = after 08:30:59 from 2 Dec 2026, after 08:30:00 before it; the same
+# rule as the dashboard's backend/attendance/rules.py.
+CHECK_IN_DEADLINE = time(8, 30, 59)
+CHECK_IN_DEADLINE_BEFORE = time(8, 30)
+LATE_RULE_FROM = date(2026, 12, 2)
 CHECK_OUT_DEADLINE = time(16, 0)
 
 # Casual leave is reduced by 10 days once any Rest & Recreational leave is
@@ -344,7 +348,8 @@ def _assess(checkin: Optional[datetime], checkout: Optional[datetime]) -> Dict[s
     late = "-"
     early = "-"
     if checkin is not None:
-        late = "Late" if checkin.time() > CHECK_IN_DEADLINE else "On Time"
+        deadline = CHECK_IN_DEADLINE if checkin.date() >= LATE_RULE_FROM else CHECK_IN_DEADLINE_BEFORE
+        late = "Late" if checkin.time() > deadline else "On Time"
     if checkout is not None:
         early = "Early" if checkout.time() < CHECK_OUT_DEADLINE else "On Time"
     return {"late_status": late, "early_status": early}
