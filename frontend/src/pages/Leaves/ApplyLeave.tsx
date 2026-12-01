@@ -43,6 +43,7 @@ type AttendanceRow = {
   attachment_name?: string | null;
   attachment_url?: string | null;
   erp_id: any;
+  employee_name?: string;
   entry_made_by?: any;
   leave_type: string;
   start_date: string;
@@ -382,32 +383,67 @@ export default function IndividualAttendance() {
     },
   }[balanceSeverity];
 
-  const handleApproveLeave = async (id: any) => {
-    const action = id.toString().split("-")[1];
-    const empid = parseInt(id.toString().split("-")[0]);
+  // Leave ids with an approve / reject on its way to the server, so a second
+  // click on the same row cannot send it twice.
+  const [deciding, setDeciding] = useState<Set<number>>(new Set());
 
+  const handleApproveLeave = async (leaveId: number | undefined, action: "approve" | "reject") => {
+    if (!leaveId) {
+      toast.error("Invalid leave request ID or action");
+      return;
+    }
+    if (deciding.has(leaveId)) return;
+    if (!window.confirm(`Are you sure you want to ${action} this leave?`)) return;
+
+    setDeciding((current) => new Set(current).add(leaveId));
     try {
-      if (!empid || !action) {
-        toast.error("Invalid leave request ID or action");
-        return;
-      }
-
-      if (window.confirm(`Are you sure you want to ${action} this leave?`)) {
-        const response = await axios.post("/leaves/approve/", {
-          recordid: Number(empid),
-          action: action,
-          // Recorded on the notification sent to the applicant.
-          actor_erp_id: user.erpid,
-        });
-        console.log("Leave approval response:", response.data);
-        getEmployeesLeaves();
-        toast.success("Leave approved successfully");
-      }
+      await axios.post("/leaves/approve/", {
+        recordid: leaveId,
+        action,
+        // Recorded on the notification sent to the applicant.
+        actor_erp_id: user.erpid,
+      });
+      // Update just this row instead of reloading the list, so the table stays
+      // on the page the approver is working through.
+      setLeaves((current) =>
+        current.map((row) =>
+          row.id === leaveId
+            ? { ...row, status: action === "approve" ? "approved" : "rejected" }
+            : row
+        )
+      );
+      toast.success(action === "approve" ? "Leave approved" : "Leave rejected");
     } catch (error) {
-      console.error("Error approving leave:", error);
-      toast.error("Failed to approve leave");
+      console.error(`Error trying to ${action} leave:`, error);
+      toast.error(`Failed to ${action} leave`);
+    } finally {
+      setDeciding((current) => {
+        const next = new Set(current);
+        next.delete(leaveId);
+        return next;
+      });
     }
   };
+
+  /** Pending, and this user is the one who approves it. */
+  const awaitsMe = (row: AttendanceRow) =>
+    row.status?.toLowerCase() === "pending" && String(row.head_erpid) === String(user.erpid);
+
+  const [onlyAwaiting, setOnlyAwaiting] = useState(false);
+
+  // Requests waiting for this user's decision first, then other pending
+  // ones, then the rest, each group in the order the server gave.
+  const rank = (row: AttendanceRow) =>
+    awaitsMe(row) ? 0 : row.status?.toLowerCase() === "pending" ? 1 : 2;
+  const awaitingCount = useMemo(() => leaves.filter(awaitsMe).length, [leaves]); // eslint-disable-line react-hooks/exhaustive-deps
+  const tableRows = useMemo(() => {
+    const ordered = leaves
+      .map((row, index) => ({ row, index }))
+      .sort((a, b) => rank(a.row) - rank(b.row) || a.index - b.index)
+      .map(({ row }) => row);
+    return onlyAwaiting ? ordered.filter(awaitsMe) : ordered;
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [leaves, onlyAwaiting]);
 
   const getEmployeesLeaves = async () => {
     try {
@@ -444,6 +480,9 @@ export default function IndividualAttendance() {
       toast.error("Failed to load employee leaves");
     }
   };
+  const leaveDays = (row: AttendanceRow) =>
+    moment(row.end_date).diff(moment(row.start_date), "days") + 1;
+
   const columns: ColumnDef<AttendanceRow>[] = [
     {
       header: "ERP ID",
@@ -487,11 +526,7 @@ export default function IndividualAttendance() {
     {
       header: "Leave Count",
       accessorKey: "leave_count",
-      cell: ({ row }) => {
-        const start = moment(row.original.start_date);
-        const end = moment(row.original.end_date);
-        return end.diff(start, "days") + 1; // +1 to include the start date
-      },
+      cell: ({ row }) => leaveDays(row.original), // includes the start date
     },
     {
       header: "Reason",
@@ -530,36 +565,47 @@ export default function IndividualAttendance() {
         return <span className={color}>{value}</span>;
       },
     },
-    // Only show action columns if status is pending
+    // Buttons only on requests waiting for this user's decision.
     {
       header: "Actions",
       id: "actions-approve",
-      cell: ({ row }) =>
-        row.original.status?.toLowerCase() === "pending" &&
-          row.original.head_erpid === user.erpid ? (
+      cell: ({ row }) => {
+        if (!awaitsMe(row.original)) return null;
+        const busy = deciding.has(row.original.id as number);
+        return (
           <div className="flex gap-2">
             <Button
               size="xs"
               variant="primary"
-              onClick={() =>
-                handleApproveLeave(`${row.original.id?.toString()}-approve`)
-              }
+              disabled={busy}
+              onClick={() => handleApproveLeave(row.original.id, "approve")}
             >
               Approve
             </Button>
             <Button
               size="xs"
               variant="outline"
-              onClick={() =>
-                handleApproveLeave(`${row.original.id?.toString()}-reject`)
-              }
+              disabled={busy}
+              onClick={() => handleApproveLeave(row.original.id, "reject")}
             >
               Reject
             </Button>
           </div>
-        ) : null,
+        );
+      },
     },
   ];
+
+  const exportHeaders = () => [
+    "ERP ID", "Name", "Leave Type", "Start Date", "End Date", "Time", "Days",
+    "Reason", "Approver ERP", "Status",
+  ];
+  const exportRows = (rows: AttendanceRow[]) =>
+    rows.map((row) => [
+      row.erp_id, row.employee_name, row.leave_type, row.start_date, row.end_date,
+      row.start_time && row.end_time ? `${row.start_time} - ${row.end_time}` : "",
+      leaveDays(row), row.reason, row.head_erpid, row.status,
+    ]);
   const fetchEmployeesOptions = async () => {
     try {
       const response = await axios.get("/users/employees/");
@@ -981,7 +1027,29 @@ export default function IndividualAttendance() {
               </span>
             )}
           </div>
-          <EnhancedDataTable<AttendanceRow> data={leaves} columns={columns} />
+          {awaitingCount > 0 && (
+            <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning-200 bg-warning-50 px-4 py-2.5 text-sm text-warning-700 dark:border-warning-500/30 dark:bg-warning-500/10 dark:text-warning-400">
+              <span>
+                <strong>{awaitingCount}</strong> request{awaitingCount === 1 ? "" : "s"} waiting for your approval, shown first.
+              </span>
+              <label className="flex cursor-pointer items-center gap-2">
+                <input
+                  type="checkbox"
+                  checked={onlyAwaiting}
+                  onChange={(event) => setOnlyAwaiting(event.target.checked)}
+                />
+                Show only these
+              </label>
+            </div>
+          )}
+          <EnhancedDataTable<AttendanceRow>
+            data={tableRows}
+            columns={columns}
+            keepPageOnDataChange
+            pageSize={20}
+            getExportHeaders={exportHeaders}
+            getExportRows={exportRows}
+          />
         </ComponentCard>
       </div>
     </>

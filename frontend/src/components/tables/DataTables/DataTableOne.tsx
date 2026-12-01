@@ -25,6 +25,11 @@ interface EnhancedDataTableProps<T extends object> {
   /** Show a Print button. The caller must wrap the table in a `print-area`
    *  element, otherwise the global print stylesheet keeps it off the paper. */
   printable?: boolean;
+  /** Stay on the current page when `data` changes (e.g. a row updated in
+   *  place) instead of jumping back to page 1. Off by default. */
+  keepPageOnDataChange?: boolean;
+  /** Rows per page; 15 by default. */
+  pageSize?: number;
 }
 
 const EnhancedDataTable = <T extends object>({
@@ -35,6 +40,8 @@ const EnhancedDataTable = <T extends object>({
   getExportHeaders,
   getExportRows,
   printable = false,
+  keepPageOnDataChange = false,
+  pageSize = 15,
 }: EnhancedDataTableProps<T>) => {
     const [globalFilter, setGlobalFilter] = useState("");
     const [tableData, setTableData] = useState<T[]>([]);
@@ -56,13 +63,25 @@ const EnhancedDataTable = <T extends object>({
     getCoreRowModel: getCoreRowModel(),
     getFilteredRowModel: getFilteredRowModel(),
     getPaginationRowModel: getPaginationRowModel(),
+    autoResetPageIndex: !keepPageOnDataChange,
     initialState: {
       pagination: {
         pageIndex: 0,
-        pageSize: 15, // 👈 Show 20 records by default
+        pageSize,
       },
     },
   });
+
+  // Kept on its page while rows change: if the list shrank below that page,
+  // step back to the last page that still has rows.
+  const pageCount = table.getPageCount();
+  const pageIndex = table.getState().pagination.pageIndex;
+  useEffect(() => {
+    if (keepPageOnDataChange && pageIndex > 0 && pageIndex >= pageCount) {
+      table.setPageIndex(Math.max(pageCount - 1, 0));
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [keepPageOnDataChange, pageIndex, pageCount]);
 
 const exportToExcel = () => {
   const wsData = [

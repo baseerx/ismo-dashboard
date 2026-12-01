@@ -27,6 +27,7 @@ from assignrights.models import AssignRightsModel
 from jobs.permissions import _has_menu_right, identity_from_request
 from users.password_policy import generate_password, password_problems
 from users import lockout
+from users.org_scope import can_view_org_stats
 from datetime import date, timedelta
 # Import CustomUser from another app named 'addtousers'
 from addtouser.models import CustomUser
@@ -316,6 +317,8 @@ class UsersView:
                     'is_staff': user.is_staff,
                     'is_active': user.is_active,
                     'is_superuser': user.is_superuser,
+                    # Shows the Organization / My Section switch on the dashboard.
+                    'can_view_org_stats': can_view_org_stats(user.is_superuser, erpid),
                     # Set after an administrator reset: the app shows nothing but
                     # the change-password step until it is done.
                     'must_change_password': lockout.password_change_required(user),
@@ -816,6 +819,18 @@ class EmployeesView:
 
         if not erp_id:
             return JsonResponse({"error": "erp_id is required"}, status=400)
+
+        # The organization-wide view is decided server-side, from the signed-in
+        # session, never from the query string: superusers and the ERP users
+        # listed in settings.ORG_STATS_VIEWER_ERP_IDS only.
+        if org_wide:
+            identity, refusal = identity_from_request(request)
+            if refusal:
+                return JsonResponse({"error": refusal}, status=401)
+            if not can_view_org_stats(identity.get("is_superuser"), identity.get("erpid")):
+                return JsonResponse(
+                    {"error": "You can only view your own section's statistics."}, status=403
+                )
 
         requester = Employees.objects.filter(erp_id=erp_id).values(
             "section_id"

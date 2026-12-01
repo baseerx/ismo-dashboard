@@ -177,3 +177,12 @@ LEAVE_ATTACHMENT_ALLOWED_EXTENSIONS = [
 # https://docs.djangoproject.com/en/5.2/ref/settings/#default-auto-field
 
 DEFAULT_AUTO_FIELD = 'django.db.models.BigAutoField'
+
+# ERP ids (besides superusers) allowed to switch the dashboard between their own
+# section and the whole organization. Comma-separated; override with the
+# ORG_STATS_VIEWER_ERP_IDS environment variable.
+ORG_STATS_VIEWER_ERP_IDS = [
+    erp.strip()
+    for erp in __import__('os').environ.get('ORG_STATS_VIEWER_ERP_IDS', '1142,1119').split(',')
+    if erp.strip()
+]

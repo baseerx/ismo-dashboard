@@ -100,19 +100,25 @@ function nonWorkingReason(stats: { is_holiday: boolean; is_weekend: boolean; hol
 export default function Home() {
   const user = JSON.parse(localStorage.getItem("user") || "{}");
   const isAdmin = !!user.is_superuser;
+  // Superusers plus the ERP users the server allows (sent at sign-in) get the
+  // Organization / My Section switch. The server enforces the same rule.
+  const canViewOrg = isAdmin || !!user.can_view_org_stats;
   const navigate = useNavigate();
   const { theme } = useTheme();
   const isDark = theme === "dark";
 
-  const [scope, setScope] = useState<"section" | "org">(isAdmin ? "org" : "section");
+  const [scope, setScope] = useState<"section" | "org">(canViewOrg ? "org" : "section");
   const [stats, setStats] = useState<DashboardStats | null>(null);
   const [loading, setLoading] = useState(true);
 
   const getDashboardStats = async () => {
     setLoading(true);
     try {
+      const token = localStorage.getItem("token");
       const response = await axios.get("/users/dashboard-stats/", {
         params: { erp_id: user.erpid, scope },
+        // The organization-wide view is checked against the signed-in session.
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
       });
       setStats(response.data);
     } catch (error) {
@@ -229,7 +235,7 @@ export default function Home() {
         </div>
 
         <div className="flex items-center gap-3">
-          {isAdmin && (
+          {canViewOrg && (
             <div className="flex items-center gap-2 rounded-lg border border-gray-200 p-1 dark:border-gray-800">
               <Button
                 size="xs"
@@ -450,8 +456,8 @@ export default function Home() {
         </ComponentCard>
       </div>
 
-      {/* Admin-only: organization-wide section breakdown */}
-      {isAdmin && scope === "org" && stats.by_section.length > 0 && (
+      {/* Organization view only: section-wise breakdown */}
+      {canViewOrg && scope === "org" && stats.by_section.length > 0 && (
         <>
           <div className="mt-6">
             <ComponentCard

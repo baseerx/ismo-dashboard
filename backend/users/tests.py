@@ -462,3 +462,63 @@ class ForcedPasswordChangeTests(TestCase):
         response = post(self.client, f"/api/users/reset_password/{self.root.pk}/", {}, bearer(self.user))
         self.assertEqual(response.status_code, 403)
         self.assertFalse(AccountLockout.objects.filter(user=self.root, must_change_password=True).exists())
+
+
+# ---------------------------------------------------------------------------
+# Organization-wide dashboard stats: superusers plus the named ERP users
+# ---------------------------------------------------------------------------
+
+from .org_scope import can_view_org_stats  # noqa: E402
+
+
+def bearer_for(user_id, erpid, superuser=False):
+    payload = {"user_id": user_id, "erpid": erpid, "is_superuser": superuser}
+    return {"HTTP_AUTHORIZATION": "Bearer " + jwt.encode(payload, settings.SECRET_KEY, algorithm="HS256")}
+
+
+class OrgScopeRuleTests(TestCase):
+    def test_superuser_may_view_org(self):
+        self.assertTrue(can_view_org_stats(True, "999"))
+
+    def test_named_erp_users_may_view_org(self):
+        self.assertTrue(can_view_org_stats(False, "1142"))
+        self.assertTrue(can_view_org_stats(False, 1119))  # ids arrive as int or str
+
+    def test_other_users_may_not(self):
+        self.assertFalse(can_view_org_stats(False, "999"))
+        self.assertFalse(can_view_org_stats(False, None))
+
+
+class OrgScopeEndpointTests(TestCase):
+    url = "/api/users/dashboard-stats/"
+
+    def test_org_scope_needs_a_session(self):
+        response = self.client.get(self.url, {"erp_id": "999", "scope": "org"})
+        self.assertEqual(response.status_code, 401)
+
+    def test_org_scope_refused_for_an_ordinary_user(self):
+        response = self.client.get(self.url, {"erp_id": "999", "scope": "org"}, **bearer_for(5, 999))
+        self.assertEqual(response.status_code, 403)
+
+    def test_org_scope_allowed_for_a_named_erp_user(self):
+        # Gets past the permission check; with no employee row the view then answers 404.
+        response = self.client.get(self.url, {"erp_id": "1142", "scope": "org"}, **bearer_for(5, 1142))
+        self.assertEqual(response.status_code, 404)
+
+    def test_section_scope_is_unchanged(self):
+        response = self.client.get(self.url, {"erp_id": "999", "scope": "section"})
+        self.assertEqual(response.status_code, 404)
+
+
+class OrgScopeLoginFlagTests(TestCase):
+    def login_as(self, erpid):
+        user = User.objects.create_user(f"user{erpid}", f"user{erpid}@ismo.gov.pk", STRONG)
+        CustomUser.objects.create(authid=user.pk, erpid=erpid)
+        return post(self.client, "/api/users/login/",
+                    {"email": f"user{erpid}@ismo.gov.pk", "password": STRONG}).json()["user"]
+
+    def test_named_erp_user_gets_the_switch(self):
+        self.assertTrue(self.login_as(1142)["can_view_org_stats"])
+
+    def test_ordinary_user_does_not(self):
+        self.assertFalse(self.login_as(700)["can_view_org_stats"])
