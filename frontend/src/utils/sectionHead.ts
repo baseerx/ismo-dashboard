@@ -184,3 +184,27 @@ export function approverChoices<T extends EmployeeLike>(
     ...approvers.filter((e) => Number(e.erp_id) !== Number(departmentHead.erp_id)),
   ];
 }
+
+/**
+ * Approver choices restricted to the applicant's own section (most senior
+ * first, the applicant included so a section head can approve their own),
+ * plus the department head (CEO) at the top for MG-10 and above. The server
+ * enforces the same rule when the leave is submitted.
+ */
+export function sectionApproverChoices<T extends EmployeeLike>(
+  employees: T[],
+  applicant: T | undefined,
+  departmentSectionId: number | string | null | undefined
+): T[] {
+  if (!applicant) return [];
+  const sameSection = sortedApprovers(employees, applicant).filter(
+    (e) => Number(e.section_id) === Number(applicant.section_id)
+  );
+  if (gradeRank(applicant) < DEPARTMENT_HEAD_MIN_GRADE) return sameSection;
+  const departmentHead = findDepartmentHead(employees, departmentSectionId);
+  if (!departmentHead) return sameSection;
+  return [
+    departmentHead,
+    ...sameSection.filter((e) => Number(e.erp_id) !== Number(departmentHead.erp_id)),
+  ];
+}

@@ -13,11 +13,20 @@ from sqlalchemy import text
 from db import SessionLocal
 from jobs.applicant import APPLICATION_URI, internee_auth_user
 from jobs.permissions import identity_from_request
+from leaves.admin_report import LEAVE_ADMIN_URI, is_leave_admin
 
 
 def _withheld(session, user_id) -> set:
     """Page addresses this user is never shown, whatever is assigned."""
-    return {APPLICATION_URI} if internee_auth_user(session, user_id) else set()
+    withheld = {APPLICATION_URI} if internee_auth_user(session, user_id) else set()
+    # The All Leaves Report (edit / delete any leave) is for the leave
+    # administrator alone, even if the page is assigned to someone else.
+    erp_ids = session.execute(
+        text("SELECT erpid FROM profiles WHERE authid = :id"), {"id": user_id}
+    ).scalars().all()
+    if not any(is_leave_admin(erp) for erp in erp_ids):
+        withheld.add(LEAVE_ADMIN_URI)
+    return withheld
 
 
 @require_GET

@@ -2,7 +2,8 @@ from django.shortcuts import render
 from django.http import JsonResponse, FileResponse
 from django.conf import settings
 from django.core.files.base import ContentFile
-from .models import LeaveModel, LeaveTypeCountModel
+from .models import LeaveActionLog, LeaveModel, LeaveTypeCountModel
+from .workflow import log_step, viewer
 from django.views.decorators.http import require_GET,require_POST
 from django.views.decorators.csrf import csrf_exempt
 from django.db.models import Q
@@ -118,7 +119,11 @@ def get_employee_years_of_service(erp_id):
 
 @require_GET
 def get_leave_requests(request,erpid):
-    leaves = LeaveModel.objects.all()
+    # Who is looking decides what they see, so it comes from the sign-in, not
+    # the ERP id in the URL (kept in the route for older clients).
+    erpid, _, refusal = viewer(request)
+    if refusal:
+        return JsonResponse({"error": refusal}, status=401)
     data=[]
     sessions= SessionLocal()
 
@@ -142,7 +147,11 @@ def get_leave_requests(request,erpid):
             l.status,
             l.created_at,
             l.start_time,
-            l.end_time
+            l.end_time,
+            l.remarks,
+            l.decided_by,
+            (SELECT TOP 1 name FROM employees WHERE erp_id = l.decided_by ORDER BY flag DESC) AS decided_by_name,
+            l.decided_at
         FROM leaves l
         LEFT JOIN employees e
             ON l.erp_id = e.erp_id
@@ -198,6 +207,10 @@ def get_leave_requests(request,erpid):
             "short_leave_hours": short_leave_hours(row[12], row[13]),
             "head_erpid": '-' if row[5]==0 else row[5],
             "head_name": row[6],
+            "remarks": row[14] or "",
+            "decided_by": row[15],
+            "decided_by_name": row[16],
+            "decided_at": row[17].strftime('%Y-%m-%d %H:%M:%S') if row[17] else None,
             **attachments.get(row[0], no_attachment),
         })
     sessions.close()
@@ -1506,6 +1519,50 @@ def get_leave_balance(request):
     )
 
 
+# The section holding the department head (CEO), and the grade from which an
+# applicant may send their leave to that head instead of their own section.
+# Kept in step with DEPARTMENT_SECTION_NAME / DEPARTMENT_HEAD_MIN_GRADE in
+# frontend/src/utils/sectionHead.ts.
+DEPARTMENT_SECTION_NAME = "ISMO"
+DEPARTMENT_HEAD_MIN_GRADE = 10
+
+
+def approver_refusal(applicant_erp_id, head_erp_id):
+    """Why this approver may not take the applicant's leave, or None.
+
+    The approver must be an active officer in the applicant's own section (a
+    section head approves their own). MG-10 and above may also send it to the
+    department head's section (the CEO).
+    """
+    try:
+        head = int(head_erp_id or 0)
+    except (TypeError, ValueError):
+        head = 0
+    if head <= 0:
+        return "Choose the approving officer from your section."
+    session = SessionLocal()
+    try:
+        row = session.execute(text("""
+            SELECT
+                (SELECT TOP 1 section_id FROM employees WHERE erp_id = :applicant ORDER BY flag DESC) AS applicant_section,
+                (SELECT TOP 1 g.name FROM employees e LEFT JOIN grades g ON g.id = e.grade_id
+                  WHERE e.erp_id = :applicant ORDER BY e.flag DESC) AS applicant_grade,
+                (SELECT TOP 1 e.section_id FROM employees e WHERE e.erp_id = :head AND e.flag = 1) AS head_section,
+                (SELECT TOP 1 s.name FROM employees e JOIN sections s ON s.id = e.section_id
+                  WHERE e.erp_id = :head AND e.flag = 1) AS head_section_name
+        """), {"applicant": applicant_erp_id, "head": head}).first()
+    finally:
+        session.close()
+    if row is None or row.head_section is None:
+        return "The approving officer must be a current employee."
+    if row.applicant_section == row.head_section:
+        return None
+    digits = "".join(ch for ch in str(row.applicant_grade or "") if ch.isdigit())
+    if digits and int(digits) >= DEPARTMENT_HEAD_MIN_GRADE and row.head_section_name == DEPARTMENT_SECTION_NAME:
+        return None
+    return "Leave can only be sent for approval to an officer in your own section."
+
+
 @csrf_exempt
 @require_POST
 def create_leave_request(request):
@@ -1535,6 +1592,12 @@ def create_leave_request(request):
                 {"error": "erp_id, employee_id, leave_type, start_date and end_date are required"},
                 status=400
             )
+
+        # The approver must be in the applicant's own section (MG-10 and
+        # above may also go to the CEO).
+        refusal = approver_refusal(erp_id, data.get("head"))
+        if refusal:
+            return JsonResponse({"error": refusal}, status=400)
 
         # --------------------------------------------------
         # OFFICIAL WORK IS NO LONGER A LEAVE TYPE
@@ -1828,8 +1891,12 @@ def create_leave_request(request):
                 save=True,
             )
 
-        # Let the section head know something is waiting on them.
+        # Let the section head know something is waiting on them, and start
+        # the leave's tracking log.
         notify_leave_submitted(leave)
+        log_step(leave, LeaveActionLog.APPLIED,
+                 actor=int(leave.entry_made_by or 0) or leave.erp_id,
+                 to_erp=leave.head_erpid)
 
         return JsonResponse(
             {
@@ -1846,28 +1913,7 @@ def create_leave_request(request):
     except Exception as e:
         return JsonResponse({"error": str(e)}, status=500)
 
-@csrf_exempt
-@require_POST
-def handle_leave_request(request):
-    data = json.loads(request.body.decode('utf-8'))
-    leave_id = data.get("recordid")
-    action = data.get("action")
-
-    if action == "approve":
-        LeaveModel.objects.filter(pk=leave_id).update(status="approved")
-    elif action == "reject":
-        LeaveModel.objects.filter(pk=leave_id).update(status="rejected")
-
-    # Tell the applicant. Read back after the update so the notification
-    # reflects what was actually stored, and so a bad id simply produces no
-    # notification instead of an error.
-    if action in ("approve", "reject"):
-        leave = LeaveModel.objects.filter(pk=leave_id).first()
-        if leave is not None:
-            notify_leave_decision(
-                leave, action, actor_erp_id=data.get("actor_erp_id")
-            )
-
-    return JsonResponse({"message": "Leave request updated successfully"})
+# Approving / rejecting moved to workflow.decide (remarks required, signed-in
+# approver only).
 
     

@@ -1,5 +1,6 @@
 from django.urls import path
-from .views import get_leave_requests, get_leaves_count, create_leave_request, handle_leave_request, individual_report, section_leave_report, individual_detail_report, leavetype_detail_report, get_leave_balance, get_leave_types, download_leave_attachment
+from . import admin_report, workflow
+from .views import get_leave_requests, get_leaves_count, create_leave_request, individual_report, section_leave_report, individual_detail_report, leavetype_detail_report, get_leave_balance, get_leave_types, download_leave_attachment
 
 urlpatterns = [
     path("get/<int:erpid>/", get_leave_requests, name="get_leave_requests"),
@@ -14,5 +15,14 @@ urlpatterns = [
     path("leavetype-detail-report/", leavetype_detail_report,
          name="leavetype_detail_report"),
     path("section-leave-report/", section_leave_report, name="section_leave_report"),
-    path("approve/", handle_leave_request, name="handle_leave_request"),
+    # Approve / reject (remarks required), forward, and the tracking timeline;
+    # all act as the signed-in user. See workflow.py.
+    path("approve/", workflow.decide, name="handle_leave_request"),
+    path("forward/", workflow.forward, name="forward_leave"),
+    path("forward-options/<int:leave_id>/", workflow.forward_options, name="forward_leave_options"),
+    path("timeline/<int:leave_id>/", workflow.timeline, name="leave_timeline"),
+    # All Leaves Report: ERP 546 only (admin_report.LEAVE_ADMIN_ERP_IDS).
+    path("all-leaves/", admin_report.all_leaves, name="all_leaves_report"),
+    path("admin-edit/", admin_report.edit_leave, name="admin_edit_leave"),
+    path("admin-delete/", admin_report.delete_leave, name="admin_delete_leave"),
 ]

@@ -17,8 +17,10 @@ import TextArea from "../../components/form/input/TextArea";
 import Input from "../../components/form/input/InputField";
 import Badge from "../../components/ui/badge/Badge";
 import { LeaveIcon, InfoIcon } from "../../icons";
-import { approverChoices, findApprovingAuthority } from "../../utils/sectionHead";
+import { findApprovingAuthority, sectionApproverChoices } from "../../utils/sectionHead";
 import { useDepartmentSectionId } from "../../utils/useDepartmentSection";
+import LeaveDecisionModal, { DecisionAction } from "../../components/leaves/LeaveDecisionModal";
+import LeaveTimelineModal from "../../components/leaves/LeaveTimelineModal";
 
 // Leave types that may carry a supporting medical document. Kept in step with
 // MEDICAL_LEAVE_TYPES in leaves/views.py, which enforces the same rule.
@@ -59,6 +61,11 @@ type AttendanceRow = {
   status?: string;
   approved_by?: string;
   created_at?: string;
+  head_name?: string | null;
+  // The approver's remarks on an approved / rejected leave, and who decided it.
+  remarks?: string;
+  decided_by_name?: string | null;
+  decided_at?: string | null;
 };
 
 export default function IndividualAttendance() {
@@ -285,23 +292,35 @@ export default function IndividualAttendance() {
     setData((prev) => ({ ...prev, ...selfDefaults.current }));
   }, [employeesData, departmentSectionId]);
 
-  // Section Head choices: the applicant's own section first, most senior
-  // first, so the head the form defaults to is the top entry rather than
-  // something to hunt for among four hundred names.
-  // Section Head choices: the applicant's own section first, most senior
-  // first, so the head the form defaults to is the top entry rather than
-  // something to hunt for among four hundred names.
-  const headOptions = useMemo(() => {
-    const self = employeesData.find(
-      (e: any) => Number(e.erp_id) === Number(user.erpid)
-    );
+  // Section Head choices: only officers in the applicant's own section, most
+  // senior first (plus the CEO for MG-10 and above). The applicant is whoever
+  // the form is for, which may be a colleague when entered on their behalf.
+  // The server refuses an approver outside the section as well.
+  const applicant = useMemo(
+    () =>
+      employeesData.find((e: any) => Number(e.erp_id) === Number(data.erp_id)) ??
+      employeesData.find((e: any) => Number(e.erp_id) === Number(user.erpid)),
+    [employeesData, data.erp_id, user.erpid]
+  );
+  const headOptions = useMemo(
+    () =>
+      sectionApproverChoices(employeesData, applicant, departmentSectionId).map((e: any) => ({
+        label: `${e.name} (${e.erp_id})${e.grade ? ` · ${e.grade}` : ""}`,
+        value: `${e.erp_id}-${e.id}`,
+      })),
+    [employeesData, applicant, departmentSectionId]
+  );
 
-    // MG-10 and above: the department head (CEO) heads the list.
-    return approverChoices(employeesData, self, departmentSectionId).map((e: any) => ({
-      label: `${e.name} (${e.erp_id})${e.grade ? ` · ${e.grade}` : ""}`,
-      value: `${e.erp_id}-${e.id}`,
-    }));
-  }, [employeesData, user.erpid, departmentSectionId]);
+  // When the applicant changes to someone in another section, the chosen head
+  // is no longer allowed: switch to that applicant's default approver.
+  useEffect(() => {
+    if (!applicant || headOptions.length === 0 || !data.head) return;
+    const allowed = headOptions.some((opt) => opt.value.split("-")[0] === String(data.head));
+    if (allowed) return;
+    const fallback = findApprovingAuthority(employeesData, applicant, departmentSectionId);
+    setData((prev) => ({ ...prev, head: fallback ? fallback.erp_id : "" }));
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applicant, headOptions]);
 
   const selectedEmployee = employeesData.find(
     (e: any) => Number(e.erp_id) === Number(data.erp_id)
@@ -383,46 +402,38 @@ export default function IndividualAttendance() {
     },
   }[balanceSeverity];
 
-  // Leave ids with an approve / reject on its way to the server, so a second
-  // click on the same row cannot send it twice.
-  const [deciding, setDeciding] = useState<Set<number>>(new Set());
+  // The approve / reject / forward dialog and the progress (Track) dialog.
+  const [decision, setDecision] = useState<{ row: AttendanceRow; action: DecisionAction } | null>(null);
+  const [trackId, setTrackId] = useState<number | null>(null);
 
-  const handleApproveLeave = async (leaveId: number | undefined, action: "approve" | "reject") => {
-    if (!leaveId) {
-      toast.error("Invalid leave request ID or action");
-      return;
-    }
-    if (deciding.has(leaveId)) return;
-    if (!window.confirm(`Are you sure you want to ${action} this leave?`)) return;
-
-    setDeciding((current) => new Set(current).add(leaveId));
-    try {
-      await axios.post("/leaves/approve/", {
-        recordid: leaveId,
-        action,
-        // Recorded on the notification sent to the applicant.
-        actor_erp_id: user.erpid,
-      });
-      // Update just this row instead of reloading the list, so the table stays
-      // on the page the approver is working through.
-      setLeaves((current) =>
-        current.map((row) =>
-          row.id === leaveId
-            ? { ...row, status: action === "approve" ? "approved" : "rejected" }
-            : row
-        )
-      );
-      toast.success(action === "approve" ? "Leave approved" : "Leave rejected");
-    } catch (error) {
-      console.error(`Error trying to ${action} leave:`, error);
-      toast.error(`Failed to ${action} leave`);
-    } finally {
-      setDeciding((current) => {
-        const next = new Set(current);
-        next.delete(leaveId);
-        return next;
-      });
-    }
+  // Update just this row instead of reloading the list, so the table stays on
+  // the page the approver is working through.
+  const handleDecisionDone = (action: DecisionAction, leave: Record<string, any>) => { // eslint-disable-line @typescript-eslint/no-explicit-any
+    const id = decision?.row.id;
+    setDecision(null);
+    if (!id) return;
+    setLeaves((current) =>
+      current.map((row) =>
+        row.id !== id
+          ? row
+          : action === "forward"
+          ? { ...row, head_erpid: leave.head_erpid ?? row.head_erpid, head_name: leave.head_name ?? row.head_name }
+          : {
+              ...row,
+              status: leave.status ?? (action === "approve" ? "approved" : "rejected"),
+              remarks: leave.remarks ?? row.remarks,
+              decided_by_name: leave.decided_by_name ?? row.decided_by_name,
+              decided_at: leave.decided_at ?? row.decided_at,
+            }
+      )
+    );
+    toast.success(
+      action === "approve"
+        ? "Leave approved"
+        : action === "reject"
+        ? "Leave rejected"
+        : `Leave forwarded to ${leave.head_name ?? "the selected officer"}`
+    );
   };
 
   /** Pending, and this user is the one who approves it. */
@@ -447,7 +458,11 @@ export default function IndividualAttendance() {
 
   const getEmployeesLeaves = async () => {
     try {
-      const response = await axios.get(`/leaves/get/${user.erpid}/`);
+      // The server decides what this user may see from the sign-in.
+      const token = localStorage.getItem("token");
+      const response = await axios.get(`/leaves/get/${user.erpid}/`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
 
       const cleanedData: AttendanceRow[] = response.data.leaves.map(
         (item: any) => {
@@ -469,6 +484,11 @@ export default function IndividualAttendance() {
             "has_attachment",
             "attachment_name",
             "attachment_url",
+            "short_leave_hours",
+            "head_name",
+            "remarks",
+            "decided_by_name",
+            "decided_at",
           ]);
           return picked;
         }
@@ -495,6 +515,18 @@ export default function IndividualAttendance() {
     {
       header: "Name",
       accessorKey: "employee_name",
+    },
+    {
+      header: "Applied On",
+      accessorKey: "created_at",
+      cell: ({ getValue }) => {
+        const value = getValue<string>();
+        return value ? (
+          <span className="whitespace-nowrap">{moment(value).format("DD MMM YYYY, hh:mm A")}</span>
+        ) : (
+          <span className="text-gray-400 dark:text-gray-500">—</span>
+        );
+      },
     },
 
     {
@@ -565,46 +597,68 @@ export default function IndividualAttendance() {
         return <span className={color}>{value}</span>;
       },
     },
-    // Buttons only on requests waiting for this user's decision.
     {
-      header: "Actions",
-      id: "actions-approve",
+      header: "Remarks",
+      accessorKey: "remarks",
       cell: ({ row }) => {
-        if (!awaitsMe(row.original)) return null;
-        const busy = deciding.has(row.original.id as number);
+        const { remarks, decided_by_name, decided_at } = row.original;
+        if (!remarks) return <span className="text-gray-400 dark:text-gray-500">—</span>;
         return (
-          <div className="flex gap-2">
-            <Button
-              size="xs"
-              variant="primary"
-              disabled={busy}
-              onClick={() => handleApproveLeave(row.original.id, "approve")}
-            >
-              Approve
-            </Button>
-            <Button
-              size="xs"
-              variant="outline"
-              disabled={busy}
-              onClick={() => handleApproveLeave(row.original.id, "reject")}
-            >
-              Reject
-            </Button>
+          <div className="max-w-64 leading-snug">
+            <div className="text-gray-800 dark:text-white/90">{remarks}</div>
+            {(decided_by_name || decided_at) && (
+              <div className="mt-0.5 text-xs text-gray-500">
+                {decided_by_name}
+                {decided_at ? `${decided_by_name ? ", " : ""}${moment(decided_at).format("DD MMM YYYY")}` : ""}
+              </div>
+            )}
           </div>
         );
       },
     },
+    // Approve / Forward / Reject only on requests waiting for this user's
+    // decision; Track on every row.
+    {
+      header: "Actions",
+      id: "actions-approve",
+      cell: ({ row }) => (
+        <div className="flex flex-wrap gap-2 whitespace-nowrap">
+          {awaitsMe(row.original) && (
+            <>
+              <Button size="xs" variant="primary" onClick={() => setDecision({ row: row.original, action: "approve" })}>
+                Approve
+              </Button>
+              <Button size="xs" variant="outline" onClick={() => setDecision({ row: row.original, action: "forward" })}>
+                Forward
+              </Button>
+              <Button size="xs" variant="outline" onClick={() => setDecision({ row: row.original, action: "reject" })}>
+                Reject
+              </Button>
+            </>
+          )}
+          <button
+            type="button"
+            onClick={() => row.original.id && setTrackId(row.original.id)}
+            className="inline-flex items-center rounded-lg border border-brand-200 px-3 py-1 text-xs font-medium text-brand-600 hover:bg-brand-50 dark:border-brand-500/30 dark:text-brand-400 dark:hover:bg-brand-500/10"
+            title={row.original.head_name ? `With ${row.original.head_name}` : "Show progress"}
+          >
+            Track
+          </button>
+        </div>
+      ),
+    },
   ];
 
   const exportHeaders = () => [
-    "ERP ID", "Name", "Leave Type", "Start Date", "End Date", "Time", "Days",
-    "Reason", "Approver ERP", "Status",
+    "ERP ID", "Name", "Applied On", "Leave Type", "Start Date", "End Date", "Time", "Days",
+    "Reason", "Approver ERP", "Status", "Remarks",
   ];
   const exportRows = (rows: AttendanceRow[]) =>
     rows.map((row) => [
-      row.erp_id, row.employee_name, row.leave_type, row.start_date, row.end_date,
+      row.erp_id, row.employee_name, row.created_at ? moment(row.created_at).format("DD-MM-YYYY HH:mm") : "",
+      row.leave_type, row.start_date, row.end_date,
       row.start_time && row.end_time ? `${row.start_time} - ${row.end_time}` : "",
-      leaveDays(row), row.reason, row.head_erpid, row.status,
+      leaveDays(row), row.reason, row.head_erpid, row.status, row.remarks ?? "",
     ]);
   const fetchEmployeesOptions = async () => {
     try {
@@ -1050,6 +1104,13 @@ export default function IndividualAttendance() {
             getExportHeaders={exportHeaders}
             getExportRows={exportRows}
           />
+          <LeaveDecisionModal
+            target={decision ? { ...decision.row, id: decision.row.id as number } : null}
+            action={decision?.action ?? "approve"}
+            onClose={() => setDecision(null)}
+            onDone={handleDecisionDone}
+          />
+          <LeaveTimelineModal leaveId={trackId} onClose={() => setTrackId(null)} />
         </ComponentCard>
       </div>
     </>

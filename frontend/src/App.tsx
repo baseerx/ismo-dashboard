@@ -56,6 +56,7 @@ import IndividualLeaveReport from "./pages/Leaves/IndividualLeaveReport";
 import SectionLeaveReport from "./pages/Leaves/SectionLeave";
 import IndividualDetailLeaveReport from "./pages/Leaves/IndividualDetailLeaveReport";
 import EachLeaveDetail from "./pages/Leaves/EachLeaveDetail";
+import AllLeavesReport from "./pages/Leaves/AllLeavesReport";
 import TotalAbsent from "./pages/Attendance/TotalAbsent";
 import DetailedAbsentReport from "./pages/Attendance/DetailedAbsentReport";
 import FrequentAbsentees from "./pages/Attendance/FrequentAbsentees";
@@ -149,6 +150,10 @@ export default function App() {
                 element={<SectionLeaveReport />}
               />
               <Route path="/leaves/leave-history" element={<LeaveHistory />} />
+              <Route
+                path="/leaves/all-leaves-report"
+                element={<AllLeavesReport />}
+              />
               <Route
                 path="/attendance/individual"
                 element={<IndividualAttendance />}

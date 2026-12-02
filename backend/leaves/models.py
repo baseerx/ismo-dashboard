@@ -33,8 +33,40 @@ class LeaveModel(models.Model):
         max_length=255, null=True, blank=True
     )
 
+    # The approver's remarks, required when a leave is approved or rejected,
+    # and who decided it when. Empty on leaves decided before remarks existed.
+    remarks = models.TextField(null=True, blank=True)
+    decided_by = models.IntegerField(null=True, blank=True)
+    decided_at = models.DateTimeField(null=True, blank=True)
+
     class Meta:
         db_table = 'leaves'
+
+
+class LeaveActionLog(models.Model):
+    """One step in a leave's journey, for the Track view.
+
+    applied:   actor applied (or entered it for the employee); to = approver.
+    forwarded: actor (the approver at the time) sent it on; from -> to.
+    approved / rejected: actor decided it, with remarks.
+
+    Leaves applied before this log existed have no rows; the Track view fills
+    in what it can from the leave itself.
+    """
+
+    APPLIED, FORWARDED, APPROVED, REJECTED = "applied", "forwarded", "approved", "rejected"
+
+    leave = models.ForeignKey(LeaveModel, on_delete=models.CASCADE, related_name="log")
+    action = models.CharField(max_length=20)
+    actor_erp_id = models.IntegerField(null=True, blank=True)
+    from_erp_id = models.IntegerField(null=True, blank=True)
+    to_erp_id = models.IntegerField(null=True, blank=True)
+    remarks = models.TextField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        db_table = 'leave_action_log'
+        ordering = ["created_at", "id"]
 
 class LeaveTypeCountModel(models.Model):
     leave_type = models.CharField(max_length=50, null=True, blank=True)
