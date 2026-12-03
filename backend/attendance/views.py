@@ -442,6 +442,24 @@ def _grouped_attendance(request, key, column, missing_message):
     return JsonResponse(summary, safe=False)
 
 
+def day_off(session, day, cache):
+    """'Weekend', the public holiday's name, or None for a working day.
+
+    Late / Early / On time means nothing on a day off, so the reports show '-'
+    for it there, whether or not the employee punched in.
+    """
+    if day is None:
+        return None
+    if isinstance(day, datetime):
+        day = day.date()
+    if day not in cache:
+        holiday = session.execute(text("""
+            SELECT TOP 1 name FROM public_holidays WHERE CAST(date AS DATE) = :day
+        """), {"day": day}).first()
+        cache[day] = holiday.name if holiday else ("Weekend" if day.weekday() in (5, 6) else None)
+    return cache[day]
+
+
 class AttendanceView:
     @require_GET  # Ensure this view only responds to GET requests
     def get(request):
@@ -723,7 +741,9 @@ class AttendanceView:
                 query, {"fromdate": fromdate, "todate": todate, "erpid": erpid})
             rows = result.fetchall()  # Ensure results are consumed before issuing new queries
             flag = 'Absent'
+            days_off = {}
             for row in rows:
+                off = day_off(session, row.the_date, days_off)
                 check_out_deadline = CHECK_OUT_DEADLINE
                 if row.status == 'Checked In':
                     punch_time = row.timestamp.time() if row.timestamp else None
@@ -741,7 +761,7 @@ class AttendanceView:
                     else:
                         late_status = 'On time'
                 else:
-                    late_status = 'Early'
+                    late_status = '-'
                     
                 leave_result = session.execute(text("""
                         SELECT leave_type FROM leaves
@@ -795,7 +815,7 @@ class AttendanceView:
                     'uid': row.uid,
                     'user_id': row.user_id,
                     'timestamp': row.the_date if row.timestamp is None else row.timestamp,
-                    'late': '-' if flag == 'Absent' else late_status,
+                    'late': '-' if flag == 'Absent' or off else late_status,
                     'flag': flag,
                     'status': '-' if row.status is None else row.status,
                     'punch': row.punch
@@ -852,8 +872,10 @@ class AttendanceView:
             result = session.execute(
                 query, {"fromdate": fromdate, "todate": todate})
             rows = result.fetchall()
+            days_off = {}
             for row in rows:
                 flag = 'Absent'
+                off = day_off(session, row.the_date, days_off)
                 check_out_deadline = CHECK_OUT_DEADLINE
                 if row.status == 'Checked In':
                     punch_time = row.timestamp.time() if row.timestamp else None
@@ -870,7 +892,7 @@ class AttendanceView:
                     else:
                         late_status = 'On time'
                 else:
-                    late_status = 'Early'
+                    late_status = '-'
                 leave_result = session.execute(text("""
                         SELECT leave_type FROM leaves
                         WHERE erp_id = :erp_id
@@ -898,6 +920,8 @@ class AttendanceView:
                         """), {"att_date": row.the_date}).first()
                         if holiday_result:
                             flag = holiday_result.name
+                        elif off == 'Weekend':
+                            flag = 'Weekend'
                         else:
                             flag = 'Absent'
 
@@ -911,7 +935,7 @@ class AttendanceView:
                     'uid': row.uid,
                     'user_id': row.user_id,
                     'timestamp': row.the_date if row.timestamp is None else row.timestamp,
-                    'late': '-' if flag=='Absent' else late_status,
+                    'late': '-' if flag == 'Absent' or off else late_status,
                     'flag': flag,
                     'status': '-' if row.status is None else row.status,
                     'punch': row.punch
