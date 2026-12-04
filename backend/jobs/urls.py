@@ -1,6 +1,6 @@
 from django.urls import path
 
-from . import jd_views, requisition_views, views, reports_views
+from . import excel_export, jd_views, requisition_views, views, reports_views
 
 urlpatterns = [
     # --- the application form ---------------------------------------------
@@ -42,4 +42,6 @@ urlpatterns = [
     path('applications/<int:application_id>/detail/', reports_views.application_detail),
     path('applications/<int:application_id>/pdf/', reports_views.application_pdf),
     path('applications/export/zip/', reports_views.applications_zip),
+    # Every application, job by job, in one Excel workbook.
+    path('applications/export/excel/', excel_export.applications_excel),
 ]

@@ -224,6 +224,7 @@ export default function JobApplicationsReport() {
   const [requisitions, setRequisitions] = useState<Requisition[]>([]);
   const [loading, setLoading] = useState(true);
   const [exporting, setExporting] = useState(false);
+  const [exportingExcel, setExportingExcel] = useState(false);
 
   const [search, setSearch] = useState("");
   const [skill, setSkill] = useState("");
@@ -514,10 +515,15 @@ export default function JobApplicationsReport() {
   // ----------------------------
   // Bulk ZIP export (respects current filters)
   // ----------------------------
-  const exportZip = async () => {
-    setExporting(true);
+  const exportZip = () => downloadExport("zip");
+  const exportExcel = () => downloadExport("excel");
+
+  // Both exports take the filters on screen, so they hold exactly what's listed.
+  const downloadExport = async (kind: "zip" | "excel") => {
+    const setBusy = kind === "zip" ? setExporting : setExportingExcel;
+    setBusy(true);
     try {
-      const response = await axios.get("/jobs/applications/export/zip/", {
+      const response = await axios.get(`/jobs/applications/export/${kind}/`, {
         headers: authHeader(),
         responseType: "blob",
         params: {
@@ -529,11 +535,19 @@ export default function JobApplicationsReport() {
           date_to: dateTo || undefined,
         },
       });
-      const blob = new Blob([response.data], { type: "application/zip" });
+      const blob = new Blob([response.data], {
+        type:
+          kind === "zip"
+            ? "application/zip"
+            : "application/vnd.openxmlformats-officedocument.spreadsheetml.sheet",
+      });
       const url = window.URL.createObjectURL(blob);
       const link = document.createElement("a");
       link.href = url;
-      link.download = `job_applications_${moment().format("YYYYMMDD_HHmm")}.zip`;
+      link.download =
+        kind === "zip"
+          ? `job_applications_${moment().format("YYYYMMDD_HHmm")}.zip`
+          : `job_applications_by_job_${moment().format("YYYYMMDD_HHmm")}.xlsx`;
       document.body.appendChild(link);
       link.click();
       link.remove();
@@ -542,7 +556,7 @@ export default function JobApplicationsReport() {
     } catch (error: any) {
       toast.error(describeFailure(await blobError(error), "export the applications"));
     } finally {
-      setExporting(false);
+      setBusy(false);
     }
   };
 
@@ -567,7 +581,7 @@ export default function JobApplicationsReport() {
       <div className="space-y-6">
         <ComponentCard
           title="Filters"
-          desc="Narrow the list before exporting — the ZIP export downloads exactly what's shown here."
+          desc="Narrow the list before exporting — the Excel and ZIP exports download exactly what's shown here."
         >
           <div className="grid grid-cols-1 gap-4 md:grid-cols-2 lg:grid-cols-6">
             <div className="lg:col-span-2">
@@ -644,6 +658,9 @@ export default function JobApplicationsReport() {
               Clear Filters
             </Button>
             <div className="flex-1" />
+            <Button size="sm" variant="primary" onClick={exportExcel} disabled={exportingExcel || count === 0}>
+              {exportingExcel ? "Preparing Excel..." : `Export All to Excel (${count})`}
+            </Button>
             <Button size="sm" variant="outline" onClick={exportZip} disabled={exporting || count === 0}>
               {exporting ? "Preparing ZIP..." : `Download All as ZIP (${count})`}
             </Button>
