@@ -118,7 +118,13 @@ export default function NotificationDropdown() {
       }
     }
 
-    if (notification.link) navigate(notification.link);
+    // Pass the record the notification is about, so the page can bring it up
+    // (with its Approve / Reject buttons when it is still waiting).
+    if (notification.link) {
+      navigate(notification.link, {
+        state: notification.related_id ? { focusId: notification.related_id } : undefined,
+      });
+    }
   };
 
   const markAllRead = async () => {

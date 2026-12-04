@@ -9,10 +9,10 @@ import SearchableDropdown from "../form/input/SearchableDropDown";
 /**
  * Approve, reject or forward one pending leave.
  *
- * Remarks are required to approve or reject (the server enforces the same
- * rule). Forwarding hands the leave to another officer in the applicant's or
- * the approver's section, e.g. when it reached the wrong person; remarks are
- * optional there.
+ * Remarks are required to reject (the server enforces the same rule) and
+ * optional to approve. Forwarding hands the leave to another officer in the
+ * applicant's or the approver's section, e.g. when it reached the wrong
+ * person; remarks are optional there too.
  */
 
 export type DecisionAction = "approve" | "reject" | "forward";
@@ -82,7 +82,8 @@ export default function LeaveDecisionModal({
 
   if (!target) return null;
 
-  const needsRemarks = action !== "forward";
+  // Only a rejection must give a reason; approving and forwarding don't.
+  const needsRemarks = action === "reject";
   const remarksMissing = needsRemarks && remarks.trim().length < MIN_REMARKS;
   const canSubmit = !saving && !remarksMissing && (action !== "forward" || !!officer);
 

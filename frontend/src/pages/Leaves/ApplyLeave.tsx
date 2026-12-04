@@ -4,6 +4,7 @@ import PageMeta from "../../components/common/PageMeta";
 import EnhancedDataTable from "../../components/tables/DataTables/DataTableOne";
 import axios from "../../api/axios"; // Adjust the import path as necessary
 import { useState, useEffect, useMemo, useRef } from "react";
+import { useLocation } from "react-router";
 import moment from "moment";
 import _ from "lodash";
 import { ToastContainer, toast } from "react-toastify";
@@ -442,10 +443,31 @@ export default function IndividualAttendance() {
 
   const [onlyAwaiting, setOnlyAwaiting] = useState(false);
 
-  // Requests waiting for this user's decision first, then other pending
-  // ones, then the rest, each group in the order the server gave.
+  // A notification opens this page with the leave it is about
+  // (location.state.focusId): that leave is shown in a panel above the table,
+  // with Approve / Forward / Reject while it still waits on this user, and is
+  // listed first in the table.
+  const location = useLocation();
+  const [leavesLoaded, setLeavesLoaded] = useState(false);
+  const [focusId, setFocusId] = useState<number | null>(null);
+  const focusPanel = useRef<HTMLDivElement | null>(null);
+  useEffect(() => {
+    const id = Number((location.state as { focusId?: number } | null)?.focusId);
+    if (id > 0) setFocusId(id);
+  }, [location.key]); // eslint-disable-line react-hooks/exhaustive-deps
+  const focusedRow = useMemo(
+    () => (focusId ? leaves.find((row) => Number(row.id) === focusId) ?? null : null),
+    [leaves, focusId]
+  );
+  useEffect(() => {
+    if (focusId && leavesLoaded) focusPanel.current?.scrollIntoView({ behavior: "smooth", block: "start" });
+  }, [focusId, leavesLoaded]);
+
+  // The leave a notification pointed to first, then requests waiting for this
+  // user's decision, then other pending ones, then the rest, each group in the
+  // order the server gave.
   const rank = (row: AttendanceRow) =>
-    awaitsMe(row) ? 0 : row.status?.toLowerCase() === "pending" ? 1 : 2;
+    focusId && Number(row.id) === focusId ? -1 : awaitsMe(row) ? 0 : row.status?.toLowerCase() === "pending" ? 1 : 2;
   const awaitingCount = useMemo(() => leaves.filter(awaitsMe).length, [leaves]); // eslint-disable-line react-hooks/exhaustive-deps
   const tableRows = useMemo(() => {
     const ordered = leaves
@@ -454,7 +476,7 @@ export default function IndividualAttendance() {
       .map(({ row }) => row);
     return onlyAwaiting ? ordered.filter(awaitsMe) : ordered;
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [leaves, onlyAwaiting]);
+  }, [leaves, onlyAwaiting, focusId]);
 
   const getEmployeesLeaves = async () => {
     try {
@@ -494,6 +516,7 @@ export default function IndividualAttendance() {
         }
       );
       setLeaves(cleanedData);
+      setLeavesLoaded(true);
       setFinancialYear(response.data.financial_year ?? null);
     } catch (error) {
       console.error("Error fetching employee leaves:", error);
@@ -1081,6 +1104,82 @@ export default function IndividualAttendance() {
               </span>
             )}
           </div>
+          {focusId && leavesLoaded && (
+            <div
+              ref={focusPanel}
+              className="mb-4 scroll-mt-24 rounded-lg border border-brand-200 bg-brand-50 px-4 py-3 text-sm text-gray-700 dark:border-brand-500/30 dark:bg-brand-500/10 dark:text-gray-300"
+            >
+              <div className="mb-2 flex items-start justify-between gap-3">
+                <span className="font-semibold text-gray-800 dark:text-white/90">
+                  Leave from your notification
+                </span>
+                <button
+                  type="button"
+                  className="text-xs text-gray-500 hover:text-gray-700 dark:text-gray-400"
+                  onClick={() => setFocusId(null)}
+                >
+                  Close
+                </button>
+              </div>
+              {focusedRow ? (
+                <>
+                  <p>
+                    <strong>{focusedRow.employee_name}</strong> (ERP {focusedRow.erp_id}) · {focusedRow.leave_type} ·{" "}
+                    {focusedRow.start_date === focusedRow.end_date
+                      ? moment(focusedRow.start_date).format("DD MMM YYYY")
+                      : `${moment(focusedRow.start_date).format("DD MMM YYYY")} – ${moment(focusedRow.end_date).format("DD MMM YYYY")}`}
+                    {focusedRow.created_at ? ` · applied ${moment(focusedRow.created_at).format("DD MMM YYYY, hh:mm A")}` : ""}
+                  </p>
+                  {focusedRow.reason ? <p className="mt-1">Reason: {focusedRow.reason}</p> : null}
+                  <p className="mt-1">
+                    {awaitsMe(focusedRow) ? (
+                      <span className="font-medium text-warning-700 dark:text-warning-400">Waiting for your approval.</span>
+                    ) : focusedRow.status?.toLowerCase() === "pending" ? (
+                      <>
+                        Still pending, now with <strong>{focusedRow.head_name || `ERP ${focusedRow.head_erpid}`}</strong>. No action is needed from you.
+                      </>
+                    ) : (
+                      <>
+                        Already <strong className="capitalize">{focusedRow.status}</strong>
+                        {focusedRow.decided_by_name ? ` by ${focusedRow.decided_by_name}` : ""}
+                        {focusedRow.decided_at ? ` on ${moment(focusedRow.decided_at).format("DD MMM YYYY, hh:mm A")}` : ""}
+                        . No action is needed.
+                        {focusedRow.remarks ? ` Remarks: ${focusedRow.remarks}` : ""}
+                      </>
+                    )}
+                  </p>
+                  <div className="mt-3 flex flex-wrap gap-2">
+                    {awaitsMe(focusedRow) && (
+                      <>
+                        <Button size="xs" variant="primary" onClick={() => setDecision({ row: focusedRow, action: "approve" })}>
+                          Approve
+                        </Button>
+                        <Button size="xs" variant="outline" onClick={() => setDecision({ row: focusedRow, action: "forward" })}>
+                          Forward
+                        </Button>
+                        <Button size="xs" variant="outline" onClick={() => setDecision({ row: focusedRow, action: "reject" })}>
+                          Reject
+                        </Button>
+                      </>
+                    )}
+                    <Button size="xs" variant="outline" onClick={() => setTrackId(focusId)}>
+                      Track
+                    </Button>
+                  </div>
+                </>
+              ) : (
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <span>
+                    This leave is not in this financial year&apos;s list (it may belong to an earlier year or have been
+                    removed). Track shows its full history.
+                  </span>
+                  <Button size="xs" variant="outline" onClick={() => setTrackId(focusId)}>
+                    Track
+                  </Button>
+                </div>
+              )}
+            </div>
+          )}
           {awaitingCount > 0 && (
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning-200 bg-warning-50 px-4 py-2.5 text-sm text-warning-700 dark:border-warning-500/30 dark:bg-warning-500/10 dark:text-warning-400">
               <span>

@@ -3,8 +3,8 @@
 Every action here is taken as the signed-in user (from the JWT), never as an
 ERP id the browser posts, and only by the leave's current approver:
 
-- approve / reject: remarks are required; they are stored on the leave and
-  shown to the applicant.
+- approve / reject: remarks are required to reject and optional to approve;
+  they are stored on the leave and shown to the applicant.
 - forward: hands a pending leave to another officer in the applicant's (or the
   approver's own) section, e.g. when it was sent to the wrong person. The new
   officer can approve, reject or forward it again.
@@ -106,9 +106,10 @@ def decide(request):
     if action not in ("approve", "reject"):
         return JsonResponse({"error": "Choose approve or reject."}, status=400)
     remarks = (data.get("remarks") or "").strip()
-    if len(remarks) < MIN_REMARKS:
+    # Only a rejection must say why; remarks on an approval are optional.
+    if action == "reject" and len(remarks) < MIN_REMARKS:
         return JsonResponse(
-            {"error": "Remarks are required to approve or reject a leave."}, status=400
+            {"error": "Remarks are required to reject a leave."}, status=400
         )
 
     leave, error = _pending_leave_for(actor, data.get("recordid"))
@@ -120,7 +121,7 @@ def decide(request):
     with transaction.atomic():
         # Guarded on status so two clicks (or two approvers) cannot both decide it.
         updated = LeaveModel.objects.filter(pk=leave.pk, status__iexact="pending").update(
-            status=status, remarks=remarks[:2000], decided_by=actor, decided_at=now,
+            status=status, remarks=remarks[:2000] or None, decided_by=actor, decided_at=now,
         )
         if not updated:
             return JsonResponse({"error": "This leave was decided a moment ago."}, status=409)
@@ -260,6 +261,23 @@ def _profiles(session, erp_ids):
     return found
 
 
+def _same_section(viewer_erp, applicant_erp) -> bool:
+    """True when the viewer's section is the applicant's (current employee rows),
+    the same rule the Leave Records table uses to list section leaves."""
+    session = SessionLocal()
+    try:
+        return session.execute(
+            text("""
+                SELECT TOP 1 1 FROM employees v
+                INNER JOIN employees a ON a.section_id = v.section_id AND a.flag = 1
+                WHERE v.erp_id = :viewer AND a.erp_id = :applicant
+            """),
+            {"viewer": viewer_erp, "applicant": applicant_erp},
+        ).first() is not None
+    finally:
+        session.close()
+
+
 def _stamp(value):
     if not value:
         return None
@@ -282,7 +300,10 @@ def timeline(request, leave_id):
     involved = {leave.erp_id, leave.head_erpid, leave.entry_made_by, leave.decided_by}
     for entry in log:
         involved |= {entry.actor_erp_id, entry.from_erp_id, entry.to_erp_id}
-    if not is_admin and me not in involved:
+    # Anyone who sees the leave in their Leave Records table may track it: the
+    # table lists every leave of the viewer's own section (see
+    # get_leave_requests), plus those involving them.
+    if not is_admin and me not in involved and not _same_section(me, leave.erp_id):
         return JsonResponse({"error": "You cannot view this leave."}, status=403)
 
     steps = []
