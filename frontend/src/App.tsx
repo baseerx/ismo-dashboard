@@ -47,6 +47,7 @@ import IndividualUser from "./pages/Attendance/IndividualUser";
 import ShiftAttendance from "./pages/Attendance/ShiftAttendance";
 import ShiftHistory from "./pages/Attendance/ShiftHistory";
 import RccShift from "./pages/Attendance/RccShift";
+import JamshoroShiftReport from "./pages/Attendance/JamshoroShiftReport";
 import AddEmployee from "./pages/UserManagement/AddEmployee";
 import RccUpdateAttendance from "./pages/Attendance/RccUpdateAttendance";
 import NccUpdateAttendance from "./pages/Attendance/NccUpdateAttendance";
@@ -122,6 +123,10 @@ export default function App() {
                 element={<ShiftHistory />}
               />
               <Route path="/attendance/rcc-shift" element={<RccShift />} />
+              <Route
+                path="/attendance/jamshoro-shift-report"
+                element={<JamshoroShiftReport />}
+              />
               <Route path="/attendance/status" element={<PresentAbsent />} />
               <Route path="/attendance/team-level" element={<TeamLevel />} />
               <Route
