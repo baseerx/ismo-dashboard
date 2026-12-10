@@ -441,7 +441,11 @@ export default function IndividualAttendance() {
   const awaitsMe = (row: AttendanceRow) =>
     row.status?.toLowerCase() === "pending" && String(row.head_erpid) === String(user.erpid);
 
-  const [onlyAwaiting, setOnlyAwaiting] = useState(false);
+  // Status tabs above the table: each status on its own, with its count.
+  type StatusTab = "awaiting" | "pending" | "approved" | "rejected" | "all";
+  // Approved records by default; the other tabs are one click away.
+  const [statusTab, setStatusTab] = useState<StatusTab>("approved");
+  const statusOf = (row: AttendanceRow) => (row.status ?? "").toLowerCase();
 
   // A notification opens this page with the leave it is about
   // (location.state.focusId): that leave is shown in a panel above the table,
@@ -469,14 +473,26 @@ export default function IndividualAttendance() {
   const rank = (row: AttendanceRow) =>
     focusId && Number(row.id) === focusId ? -1 : awaitsMe(row) ? 0 : row.status?.toLowerCase() === "pending" ? 1 : 2;
   const awaitingCount = useMemo(() => leaves.filter(awaitsMe).length, [leaves]); // eslint-disable-line react-hooks/exhaustive-deps
+  const statusCounts = useMemo(
+    () => ({
+      awaiting: awaitingCount,
+      pending: leaves.filter((row) => statusOf(row) === "pending").length,
+      approved: leaves.filter((row) => statusOf(row) === "approved").length,
+      rejected: leaves.filter((row) => statusOf(row) === "rejected").length,
+      all: leaves.length,
+    }),
+    [leaves, awaitingCount]
+  );
   const tableRows = useMemo(() => {
     const ordered = leaves
       .map((row, index) => ({ row, index }))
       .sort((a, b) => rank(a.row) - rank(b.row) || a.index - b.index)
       .map(({ row }) => row);
-    return onlyAwaiting ? ordered.filter(awaitsMe) : ordered;
+    if (statusTab === "all") return ordered;
+    if (statusTab === "awaiting") return ordered.filter(awaitsMe);
+    return ordered.filter((row) => statusOf(row) === statusTab);
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [leaves, onlyAwaiting, focusId]);
+  }, [leaves, statusTab, focusId]);
 
   const getEmployeesLeaves = async () => {
     try {
@@ -611,9 +627,10 @@ export default function IndividualAttendance() {
       cell: ({ getValue }) => {
         const value = getValue<string>();
         const color =
-          value?.toLowerCase() === "pending" ||
-            value?.toLowerCase() === "rejected"
+          value?.toLowerCase() === "pending"
             ? "inline-flex items-center px-6 py-0.5 justify-center gap-1 rounded-full font-semibold text-theme-lg bg-warning-50 text-warning-600 dark:bg-warning-500/15 dark:text-warning-500"
+            : value?.toLowerCase() === "rejected"
+            ? "inline-flex items-center px-6 py-0.5 justify-center gap-1 rounded-full font-semibold text-theme-lg bg-error-50 text-error-600 dark:bg-error-500/15 dark:text-error-500"
             : value?.toLowerCase() === "approved"
               ? "inline-flex items-center px-6 py-0.5 justify-center gap-1 rounded-full font-semibold text-theme-lg bg-success-50 text-success-600 dark:bg-success-500/15 dark:text-success-500"
               : "";
@@ -1183,18 +1200,60 @@ export default function IndividualAttendance() {
           {awaitingCount > 0 && (
             <div className="mb-3 flex flex-wrap items-center justify-between gap-3 rounded-lg border border-warning-200 bg-warning-50 px-4 py-2.5 text-sm text-warning-700 dark:border-warning-500/30 dark:bg-warning-500/10 dark:text-warning-400">
               <span>
-                <strong>{awaitingCount}</strong> request{awaitingCount === 1 ? "" : "s"} waiting for your approval, shown first.
+                <strong>{awaitingCount}</strong> request{awaitingCount === 1 ? "" : "s"} waiting for your approval.
               </span>
-              <label className="flex cursor-pointer items-center gap-2">
-                <input
-                  type="checkbox"
-                  checked={onlyAwaiting}
-                  onChange={(event) => setOnlyAwaiting(event.target.checked)}
-                />
-                Show only these
-              </label>
+              {statusTab !== "awaiting" && (
+                <button type="button" className="font-medium underline" onClick={() => setStatusTab("awaiting")}>
+                  Show them
+                </button>
+              )}
             </div>
           )}
+          <div className="mb-3 flex flex-wrap gap-2" role="tablist" aria-label="Filter leave records by status">
+            {(
+              [
+                { key: "awaiting", label: "Awaiting my approval", tone: "warning" },
+                { key: "pending", label: "Pending", tone: "warning" },
+                { key: "approved", label: "Approved", tone: "success" },
+                { key: "rejected", label: "Rejected", tone: "error" },
+                { key: "all", label: "All", tone: "gray" },
+              ] as { key: StatusTab; label: string; tone: string }[]
+            )
+              // "Awaiting my approval" only for people who approve leave.
+              .filter((tab) => tab.key !== "awaiting" || awaitingCount > 0 || statusTab === "awaiting")
+              .map((tab) => {
+                const active = statusTab === tab.key;
+                const countTone: Record<string, string> = {
+                  warning: "bg-warning-100 text-warning-700 dark:bg-warning-500/20 dark:text-warning-400",
+                  success: "bg-success-100 text-success-700 dark:bg-success-500/20 dark:text-success-400",
+                  error: "bg-error-100 text-error-700 dark:bg-error-500/20 dark:text-error-400",
+                  gray: "bg-gray-100 text-gray-700 dark:bg-white/10 dark:text-gray-300",
+                };
+                return (
+                  <button
+                    key={tab.key}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    onClick={() => setStatusTab(tab.key)}
+                    className={`inline-flex items-center gap-2 rounded-lg border px-3 py-1.5 text-sm font-medium transition ${
+                      active
+                        ? "border-brand-500 bg-brand-500 text-white"
+                        : "border-gray-200 text-gray-600 hover:bg-gray-50 dark:border-gray-700 dark:text-gray-300 dark:hover:bg-white/5"
+                    }`}
+                  >
+                    {tab.label}
+                    <span
+                      className={`rounded-full px-2 py-0.5 text-xs font-semibold ${
+                        active ? "bg-white/20 text-white" : countTone[tab.tone]
+                      }`}
+                    >
+                      {statusCounts[tab.key]}
+                    </span>
+                  </button>
+                );
+              })}
+          </div>
           <EnhancedDataTable<AttendanceRow>
             data={tableRows}
             columns={columns}

@@ -910,6 +910,18 @@ class EmployeesView:
                     SELECT erp_id FROM official_work_leaves
                     WHERE status = 'approved'
                     AND CAST(start_date AS DATE) <= :today AND CAST(end_date AS DATE) >= :today
+                ),
+                -- A leave or official work request for today still awaiting
+                -- approval: not absence, but not approved leave either, so it
+                -- is its own category.
+                pending_today AS (
+                    SELECT erp_id FROM leaves
+                    WHERE status = 'pending'
+                    AND CAST(start_date AS DATE) <= :today AND CAST(end_date AS DATE) >= :today
+                    UNION
+                    SELECT erp_id FROM official_work_leaves
+                    WHERE status = 'pending'
+                    AND CAST(start_date AS DATE) <= :today AND CAST(end_date AS DATE) >= :today
                 )
                 SELECT
                     ed.section_id, ed.section,
@@ -920,18 +932,31 @@ class EmployeesView:
                             WHEN a.user_id IS NULL AND l.erp_id IS NULL AND ow.erp_id IS NOT NULL
                             THEN 1 ELSE 0
                         END) AS official_work,
+                    -- Counted on working days only, like absence: on a weekend
+                    -- or holiday nobody is expected in anyway.
                     SUM(CASE
                             WHEN a.user_id IS NOT NULL THEN 0
                             WHEN l.erp_id IS NOT NULL THEN 0
                             WHEN ow.erp_id IS NOT NULL THEN 0
                             WHEN :is_holiday_today = 1 THEN 0
                             WHEN :is_weekend_today = 1 THEN 0
+                            WHEN pt.erp_id IS NOT NULL THEN 1
+                            ELSE 0
+                        END) AS pending_leave,
+                    SUM(CASE
+                            WHEN a.user_id IS NOT NULL THEN 0
+                            WHEN l.erp_id IS NOT NULL THEN 0
+                            WHEN ow.erp_id IS NOT NULL THEN 0
+                            WHEN :is_holiday_today = 1 THEN 0
+                            WHEN :is_weekend_today = 1 THEN 0
+                            WHEN pt.erp_id IS NOT NULL THEN 0
                             ELSE 1
                         END) AS absent
                 FROM employees_data ed
                 LEFT JOIN attendance_today a ON a.user_id = ed.hris_id
                 LEFT JOIN leave_today l ON l.erp_id = ed.erp_id
                 LEFT JOIN official_today ow ON ow.erp_id = ed.erp_id
+                LEFT JOIN pending_today pt ON pt.erp_id = ed.erp_id
                 GROUP BY ed.section_id, ed.section
                 ORDER BY ed.section
             """), {
@@ -1129,6 +1154,7 @@ class EmployeesView:
                         "present_today": att_row.present if att_row else 0,
                         "on_leave_today": att_row.on_leave if att_row else 0,
                         "official_work_today": att_row.official_work if att_row else 0,
+                        "pending_leave_today": att_row.pending_leave if att_row else 0,
                         "absent_today": att_row.absent if att_row else 0,
                         "pending_leaves": pending_leave_by_section.get(row.section_id, 0),
                         "pending_official_work": pending_official_by_section.get(row.section_id, 0),
@@ -1139,6 +1165,9 @@ class EmployeesView:
                 "present": sum(r.present for r in att_today_rows),
                 "on_leave": sum(r.on_leave for r in att_today_rows),
                 "official_work": sum(r.official_work for r in att_today_rows),
+                # No punch, and a leave / official work request for today that
+                # is still awaiting approval: not counted as absent.
+                "pending_leave": sum(r.pending_leave for r in att_today_rows),
                 "absent": sum(r.absent for r in att_today_rows),
             }
 

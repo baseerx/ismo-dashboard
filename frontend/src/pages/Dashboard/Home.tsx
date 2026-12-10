@@ -37,6 +37,8 @@ type SectionBreakdown = {
   present_today: number;
   on_leave_today: number;
   official_work_today: number;
+  /** No punch, and a leave / official work request for today awaiting approval. */
+  pending_leave_today?: number;
   absent_today: number;
   pending_leaves: number;
   pending_official_work: number;
@@ -52,7 +54,15 @@ type DashboardStats = {
   holiday_name: string | null;
   financial_year: string;
   employees: { total: number; male: number; female: number; by_grade: ByGrade[] };
-  attendance_today: { total: number; present: number; on_leave: number; official_work: number; absent: number };
+  attendance_today: {
+    total: number;
+    present: number;
+    on_leave: number;
+    official_work: number;
+    /** Not counted as absent. Missing on a backend that predates it. */
+    pending_leave?: number;
+    absent: number;
+  };
   attendance_trend: TrendPoint[];
   /** What the trend counts. Absent on a backend that predates the change. */
   trend_basis?: string;
@@ -139,6 +149,7 @@ export default function Home() {
     warning: "#f79009",
     critical: "#f04438",
     info: "#0ba5ec",
+    pending: "#7a5af8",
     neutral: isDark ? "#98a2b3" : "#667085",
   };
 
@@ -168,7 +179,13 @@ export default function Home() {
   }
 
   const { attendance_today: att, employees } = stats;
-  const dayOff = Math.max(0, att.total - att.present - att.on_leave - att.official_work - att.absent);
+  // Requested leave (or official work) for today that nobody has approved yet:
+  // shown on its own, never as absence.
+  const pendingToday = att.pending_leave ?? 0;
+  const dayOff = Math.max(
+    0,
+    att.total - att.present - att.on_leave - att.official_work - pendingToday - att.absent
+  );
   const offReason = nonWorkingReason(stats);
 
   // The dashboard and the API are deployed separately, so treat the new fields
@@ -188,9 +205,18 @@ export default function Home() {
   });
   const trendBasis = stats.trend_basis ?? "working days (Mon-Fri)";
 
-  const donutLabels = ["Present", "On Leave", "Official Work", "Absent"];
-  const donutSeries = [att.present, att.on_leave, att.official_work, att.absent];
-  const donutColors = [statusColors.good, statusColors.warning, statusColors.info, statusColors.critical];
+  // Pending Leaves: every leave request awaiting approval in the current scope
+  // (the signed-in user's section, or the whole organization), the same count
+  // as the leave part of the Pending Approvals tile.
+  const donutLabels = ["Present", "On Leave", "Official Work", "Pending Leaves", "Absent"];
+  const donutSeries = [att.present, att.on_leave, att.official_work, stats.leaves.pending, att.absent];
+  const donutColors = [
+    statusColors.good,
+    statusColors.warning,
+    statusColors.info,
+    statusColors.pending,
+    statusColors.critical,
+  ];
   if (dayOff > 0) {
     // On a Saturday, Sunday or public holiday everyone who did not punch in
     // lands here rather than in Absent, so name the slice for what it is.
@@ -320,7 +346,13 @@ export default function Home() {
           }
           // Absence is counted Monday to Friday only, so on a weekend or a
           // public holiday this is zero by definition rather than by luck.
-          subtext={isWorkingDay ? "Click to view details" : `${offReason} — absence not counted`}
+          subtext={
+            !isWorkingDay
+              ? `${offReason} — absence not counted`
+              : pendingToday > 0
+                ? `Excludes ${pendingToday} with leave pending approval`
+                : "Click to view details"
+          }
         />
         <StatTile
           title="Pending Approvals"
@@ -500,8 +532,13 @@ export default function Home() {
                       <th className="py-2 pr-4 font-medium">Present</th>
                       <th className="py-2 pr-4 font-medium">On Leave</th>
                       <th className="py-2 pr-4 font-medium">Official Work</th>
+                      <th className="py-2 pr-4 font-medium" title="No punch today, and a leave or official work request for today awaiting approval">
+                        Leave Pending Today
+                      </th>
                       <th className="py-2 pr-4 font-medium">Absent</th>
-                      <th className="py-2 pr-4 font-medium">Pending Leaves</th>
+                      <th className="py-2 pr-4 font-medium" title="All leave requests awaiting approval, for any date">
+                        Pending Leaves
+                      </th>
                       <th className="py-2 pr-4 font-medium">Pending Official Work</th>
                     </tr>
                   </thead>
@@ -515,6 +552,13 @@ export default function Home() {
                         <td className="py-2.5 pr-4">{s.present_today}</td>
                         <td className="py-2.5 pr-4">{s.on_leave_today}</td>
                         <td className="py-2.5 pr-4">{s.official_work_today}</td>
+                        <td className="py-2.5 pr-4">
+                          {(s.pending_leave_today ?? 0) > 0 ? (
+                            <Badge color="light" size="sm">{s.pending_leave_today}</Badge>
+                          ) : (
+                            0
+                          )}
+                        </td>
                         <td className="py-2.5 pr-4">
                           {isWorkingDay ? (
                             s.absent_today
