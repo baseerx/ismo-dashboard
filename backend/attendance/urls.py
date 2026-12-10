@@ -1,5 +1,5 @@
 from django.urls import path
-from . import absence, jamshoro_shifts, manual_entry, my_report
+from . import absence, jamshoro_shifts, manual_entry, my_report, team_report
 from .views import AttendanceView
 
 urlpatterns = [
@@ -14,7 +14,8 @@ urlpatterns = [
     path('status/', AttendanceView.attendance_status),
     path('individual/', AttendanceView.attendance_individual),
     path('detailed/', AttendanceView.attendance_detailed),
-    path('team-level/', AttendanceView.attendance_team_level),
+    # Team Level: the signed-in section head's own team (team_report.py).
+    path('team-level/', team_report.team_level_report),
     path('total-absent/', AttendanceView.attendance_total_absent),
     # Section-by-day absence counts, and the employees most often absent (absence.py).
     path('detailed-absent-report/', absence.detailed_absent_report),
