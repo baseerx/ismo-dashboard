@@ -30,6 +30,10 @@ interface EnhancedDataTableProps<T extends object> {
   keepPageOnDataChange?: boolean;
   /** Rows per page; 15 by default. */
   pageSize?: number;
+  /** Replace the generic Export PDF / Export Excel with the page's own
+   *  layout (e.g. a landscape, print-ready report). Given the filtered rows. */
+  onExportPdf?: (rows: T[]) => void;
+  onExportExcel?: (rows: T[]) => void;
 }
 
 const EnhancedDataTable = <T extends object>({
@@ -42,6 +46,8 @@ const EnhancedDataTable = <T extends object>({
   printable = false,
   keepPageOnDataChange = false,
   pageSize = 15,
+  onExportPdf,
+  onExportExcel,
 }: EnhancedDataTableProps<T>) => {
     const [globalFilter, setGlobalFilter] = useState("");
     const [tableData, setTableData] = useState<T[]>([]);
@@ -191,13 +197,21 @@ const handlePrint = () => {
             </button>
           )}
           <button
-            onClick={exportToExcel}
+            onClick={() =>
+              onExportExcel
+                ? onExportExcel(table.getFilteredRowModel().rows.map((r) => r.original))
+                : exportToExcel()
+            }
             className="bg-green-600 hover:bg-green-700 text-white px-4 py-2 rounded text-sm"
           >
             Export Excel
           </button>
           <button
-            onClick={exportToPDF}
+            onClick={() =>
+              onExportPdf
+                ? onExportPdf(table.getFilteredRowModel().rows.map((r) => r.original))
+                : exportToPDF()
+            }
             className="bg-red-600 hover:bg-red-700 text-white px-4 py-2 rounded text-sm"
           >
             Export PDF

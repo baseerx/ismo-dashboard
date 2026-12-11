@@ -9,6 +9,7 @@ import axios from "../../api/axios";
 import { useEffect, useState } from "react";
 import moment from "moment";
 import { ColumnDef } from "@tanstack/react-table";
+import { biometricLabel, exportFrequentAbsenteesExcel, exportFrequentAbsenteesPdf } from "./frequentAbsenteesExport";
 
 /**
  * Frequent Absentees: employees with unexplained absences in a date range,
@@ -26,7 +27,7 @@ import { ColumnDef } from "@tanstack/react-table";
 // Kept in step with SECTION_REPORT_MAX_DAYS in attendance/views.py.
 const MAX_DAYS = 93;
 
-type Row = {
+export type Row = {
   erp_id: number;
   name: string;
   designation: string;
@@ -47,12 +48,15 @@ type Row = {
   off_days_worked: number;
   last_attendance: string | null;
   absent_dates: string[];
+  /** Any punch ever recorded on a device against this employee's biometric ID. */
+  biometric_registered: boolean;
 };
 
 type Result = {
   counted_to: string;
   working_days: number;
   employees_checked: number;
+  biometric_counts?: { registered: number; unregistered: number };
   rows: Row[];
 };
 
@@ -67,6 +71,12 @@ const absenceTone = (value: number) =>
 
 const shortDate = (value: string) => moment(value).format("DD MMM");
 
+const BIOMETRIC = [
+  { value: "all", label: "All employees" },
+  { value: "registered", label: "Registered on biometric" },
+  { value: "unregistered", label: "Not registered on biometric" },
+];
+
 const THRESHOLDS = [1, 2, 3, 5, 10].map((n) => ({
   value: String(n),
   label: `${n} or more absent day${n === 1 ? "" : "s"}`,
@@ -77,6 +87,7 @@ export default function FrequentAbsentees() {
   const [toDate, setToDate] = useState(yesterday());
   const [section, setSection] = useState("all");
   const [minAbsent, setMinAbsent] = useState("3");
+  const [biometric, setBiometric] = useState("all");
   const [sections, setSections] = useState<{ value: string; label: string }[]>([]);
   const [result, setResult] = useState<Result | null>(null);
   const [loading, setLoading] = useState(false);
@@ -115,7 +126,7 @@ export default function FrequentAbsentees() {
     axios
       .post(
         "/attendance/frequent-absentees/",
-        { fromdate: fromDate, todate: toDate, section, min_absent: Number(minAbsent) },
+        { fromdate: fromDate, todate: toDate, section, min_absent: Number(minAbsent), biometric },
         { headers: token ? { Authorization: `Bearer ${token}` } : undefined }
       )
       .then((response) => {
@@ -134,7 +145,7 @@ export default function FrequentAbsentees() {
     return () => {
       cancelled = true;
     };
-  }, [fromDate, toDate, section, minAbsent]);
+  }, [fromDate, toDate, section, minAbsent, biometric]);
 
   const rows = result?.rows ?? [];
   const neverMarked = rows.filter((row) => row.present_days === 0 && row.official_days === 0).length;
@@ -145,6 +156,20 @@ export default function FrequentAbsentees() {
     { accessorKey: "designation", header: "Designation" },
     { accessorKey: "grade", header: "Grade" },
     { accessorKey: "section", header: "Section" },
+    {
+      accessorKey: "biometric_registered",
+      header: "Biometric",
+      cell: ({ getValue }) =>
+        getValue<boolean>() ? (
+          <span className="inline-flex whitespace-nowrap rounded-full bg-success-50 px-3 py-1 text-xs font-medium text-success-600 dark:bg-success-500/15 dark:text-success-500">
+            Registered
+          </span>
+        ) : (
+          <span className="inline-flex whitespace-nowrap rounded-full bg-gray-100 px-3 py-1 text-xs font-medium text-gray-700 dark:bg-white/5 dark:text-gray-300">
+            Not registered
+          </span>
+        ),
+    },
     { accessorKey: "working_days", header: "Working Days" },
     { accessorKey: "present_days", header: "Present" },
     { accessorKey: "leave_days", header: "Approved Leave" },
@@ -204,11 +229,34 @@ export default function FrequentAbsentees() {
     },
   ];
 
+  const sectionLabel = sections.find((s) => s.value === section)?.label ?? "All sections";
+  const periodLabel = `${moment(fromDate).format("DD MMM YYYY")} to ${moment(result?.counted_to ?? toDate).format(
+    "DD MMM YYYY"
+  )}`;
+  const criteria = `${periodLabel} (${result?.working_days ?? "-"} working days)  |  ${sectionLabel}  |  ${minAbsent} or more absent days  |  ${
+    BIOMETRIC.find((b) => b.value === biometric)?.label ?? "All employees"
+  }`;
+  const fileStem = `Frequent_Absentees_${fromDate}_to_${result?.counted_to ?? toDate}`;
+  const exportMeta = () => ({
+    criteria,
+    fileStem,
+    workingDays: result?.working_days ?? null,
+    employeesChecked: result?.employees_checked ?? null,
+  });
+  const exportPdf = (list: Row[]) => exportFrequentAbsenteesPdf(list, exportMeta());
+  const exportExcel = (list: Row[]) => exportFrequentAbsenteesExcel(list, exportMeta());
+
   const tiles = [
     { label: "Working days in range", value: result?.working_days ?? "-" },
     { label: "Employees checked", value: result?.employees_checked ?? "-" },
     { label: "Employees listed", value: result ? rows.length : "-" },
     { label: "No attendance at all in range", value: result ? neverMarked : "-" },
+    {
+      label: "Registered / not registered on biometric (checked)",
+      value: result?.biometric_counts
+        ? `${result.biometric_counts.registered} / ${result.biometric_counts.unregistered}`
+        : "-",
+    },
   ];
 
   return (
@@ -225,7 +273,7 @@ export default function FrequentAbsentees() {
           ).format("DD MMM YYYY")}`}
           desc="Employees with unexplained absences, most absent first. Working days are weekdays that are not public holidays. Absent means a working day with no check-in or check-out and no approved leave or official work. Attendance % = (Present + Official Work) / (Working Days - Approved Leave). Today is not counted until it is over."
         >
-          <div className="mb-4 grid grid-cols-1 gap-4 md:grid-cols-4">
+          <div className="mb-4 grid grid-cols-1 gap-4 md:grid-cols-3 xl:grid-cols-5">
             <div>
               <Label htmlFor="fa-from">From</Label>
               <DateField id="fa-from" value={fromDate} maxDate={yesterday()} onChange={setFromDate} placeholder="From date" />
@@ -249,6 +297,10 @@ export default function FrequentAbsentees() {
               <Label>Show employees with</Label>
               <Select options={THRESHOLDS} value={minAbsent} onChange={setMinAbsent} placeholder="3 or more absent days" className="dark:bg-dark-900" />
             </div>
+            <div>
+              <Label>Biometric registration</Label>
+              <Select options={BIOMETRIC} value={biometric} onChange={setBiometric} placeholder="All employees" className="dark:bg-dark-900" />
+            </div>
           </div>
 
           {problem ? (
@@ -257,7 +309,15 @@ export default function FrequentAbsentees() {
             </p>
           ) : null}
 
-          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-4">
+          {biometric === "unregistered" ? (
+            <p className="mb-4 rounded-lg border border-gray-200 bg-gray-50 px-4 py-3 text-sm text-gray-600 dark:border-gray-800 dark:bg-white/[0.03] dark:text-gray-400">
+              Not registered = no punch has ever been recorded on any biometric device against the employee's biometric ID.
+              They are in HRIS but not enrolled on a device (or their HRIS biometric ID does not match the device), so
+              every working day without leave or official work shows as absent.
+            </p>
+          ) : null}
+
+          <div className="mb-4 grid grid-cols-2 gap-3 lg:grid-cols-5">
             {tiles.map((tile) => (
               <div key={tile.label} className="rounded-xl border border-gray-200 px-4 py-3 dark:border-gray-800">
                 <div className="text-xs text-gray-500 dark:text-gray-400">{tile.label}</div>
@@ -274,8 +334,10 @@ export default function FrequentAbsentees() {
             <EnhancedDataTable<Row>
               data={rows}
               columns={columns}
+              onExportPdf={exportPdf}
+              onExportExcel={exportExcel}
               getExportHeaders={() => [
-                "ERP ID", "Name", "Designation", "Grade", "Section", "Working Days", "Present",
+                "ERP ID", "Name", "Designation", "Grade", "Section", "Biometric", "Working Days", "Present",
                 "Approved Leave", "Official Work", "Absent (Unexplained)", "Absence %", "Attendance %",
                 "Longest Absent Streak (days)", "Absent on Mon / Fri", "Missing Check-in",
                 "Missing Check-out", "Late Arrivals", "Weekend / Holiday Days Worked",
@@ -283,7 +345,7 @@ export default function FrequentAbsentees() {
               ]}
               getExportRows={(data) =>
                 data.map((row) => [
-                  row.erp_id, row.name, row.designation, row.grade, row.section, row.working_days,
+                  row.erp_id, row.name, row.designation, row.grade, row.section, biometricLabel(row.biometric_registered), row.working_days,
                   row.present_days, row.leave_days, row.official_days, row.absent_days,
                   `${row.absence_percentage.toFixed(1)}%`,
                   row.attendance_percentage == null ? "-" : `${row.attendance_percentage.toFixed(1)}%`,

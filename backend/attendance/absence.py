@@ -195,6 +195,24 @@ def _longest_streak(day_kinds):
     return best
 
 
+def _biometric_registered(session):
+    """ERP IDs of active employees registered on a biometric device.
+
+    There is no list of device enrolments, so registration is read from the
+    punch log: an employee counts as registered once any device has recorded
+    a punch (at any time) against one of their biometric IDs (hris_id).
+    Someone added in HRIS but never enrolled on a device has no punch at all."""
+    return {
+        row.erp_id
+        for row in session.execute(text("""
+            SELECT DISTINCT e.erp_id
+            FROM employees e
+            WHERE e.flag = 1
+                AND EXISTS (SELECT 1 FROM attendance a WHERE a.user_id = e.hris_id)
+        """))
+    }
+
+
 @csrf_exempt
 @require_POST
 def frequent_absentees(request):
@@ -237,11 +255,15 @@ def frequent_absentees(request):
         except ValueError:
             return JsonResponse({"error": "Unknown section."}, status=400)
         section_filter = "AND e.section_id = :section_id"
+    biometric = str(data.get("biometric") or "all").strip().lower()
+    if biometric not in ("all", "registered", "unregistered"):
+        return JsonResponse({"error": "Unknown biometric registration filter."}, status=400)
 
     session = SessionLocal()
     try:
         days = _one_per_employee_day(section_day_records(session, params, section_filter))
         calendar = _calendar(session, fromdate, counted_to)
+        registered = _biometric_registered(session)
     finally:
         session.close()
     days.sort(key=lambda d: (d["erp_id"], d["date"]))
@@ -301,8 +323,13 @@ def frequent_absentees(request):
                 person["absent_around_weekend"] += 1
 
     rows = []
+    biometric_counts = {"registered": 0, "unregistered": 0}
     for person in people.values():
+        person["biometric_registered"] = person["erp_id"] in registered
+        biometric_counts["registered" if person["biometric_registered"] else "unregistered"] += 1
         if person["absent_days"] < max(min_absent, 1):
+            continue
+        if biometric != "all" and person["biometric_registered"] != (biometric == "registered"):
             continue
         kinds = person.pop("kinds")
         expected = person["working_days"] - person["leave_days"]
@@ -318,5 +345,6 @@ def frequent_absentees(request):
         "counted_to": counted_to.isoformat(),
         "working_days": working_days,
         "employees_checked": len(people),
+        "biometric_counts": biometric_counts,
         "rows": rows,
     })
