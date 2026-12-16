@@ -38,6 +38,7 @@ type Day = {
   flag: string;
   flag_type: string;
   short_leave: string | null;
+  pending_leave: string | null;
 };
 
 type Employee = {
@@ -53,10 +54,12 @@ type Employee = {
   present: number;
   absent: number;
   leave: number;
+  pending: number;
   official: number;
   holiday: number;
   weekend: number;
   leave_breakdown: Record<string, number>;
+  pending_breakdown: Record<string, number>;
   short_leaves: number;
   late_in: number;
   early_out: number;
@@ -79,10 +82,11 @@ type Employee = {
 
 type Team = {
   members: number;
-  today: { present: number; absent: number; leave: number; official: number; off: number; late: number };
+  today: { present: number; absent: number; leave: number; pending: number; official: number; off: number; late: number };
   present_days: number;
   absent_days: number;
   official_days: number;
+  pending_days: number;
   late_in: number;
   early_out: number;
   avg_checkin: string;
@@ -106,6 +110,7 @@ const TONES: Record<string, string> = {
   present: "bg-success-50 text-success-600 dark:bg-success-500/15 dark:text-success-500",
   absent: "bg-error-50 text-error-600 dark:bg-error-500/15 dark:text-error-500",
   leave: "bg-warning-50 text-warning-600 dark:bg-warning-500/15 dark:text-warning-500",
+  pending: "bg-orange-50 text-orange-600 dark:bg-orange-500/15 dark:text-orange-400",
   official: "bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400",
   neutral: "bg-gray-100 text-gray-600 dark:bg-white/5 dark:text-gray-400",
 };
@@ -246,6 +251,15 @@ export default function TeamLevel() {
     { accessorKey: "present", header: "Present", cell: ({ getValue }) => badge(TONES.present, getValue<number>()) },
     { accessorKey: "absent", header: "Absent", cell: ({ getValue }) => badge(TONES.absent, getValue<number>()) },
     { accessorKey: "leave", header: "Leave", cell: ({ getValue }) => badge(TONES.leave, getValue<number>()) },
+    {
+      accessorKey: "pending",
+      header: "Leave Pending",
+      cell: ({ row }) => {
+        const count = row.original.pending;
+        const types = Object.entries(row.original.pending_breakdown ?? {}).map(([t, n]) => `${t}: ${n}`).join(", ");
+        return count ? <span title={`Applied, not yet approved - ${types}`}>{badge(TONES.pending, count)}</span> : badge(TONES.neutral, 0);
+      },
+    },
     { accessorKey: "official", header: "Official" },
     { accessorKey: "late_in", header: "Late In" },
     { accessorKey: "early_out", header: "Early Out" },
@@ -302,7 +316,7 @@ export default function TeamLevel() {
           title={report ? `${report.section} team, ${range}` : `Team attendance, ${range}`}
           desc={
             report
-              ? `${report.scope === "whole section" ? "Whole section" : `Grades ${report.scope}, plus the section's internees`}. Averages and hours are taken over days with both a check-in and a check-out and no full day of leave. Attendance % = (present + official work) / (present + official work + absent).`
+              ? `${report.scope === "whole section" ? "Whole section" : `Grades ${report.scope}, plus the section's internees`}. Averages and hours are taken over days with both a check-in and a check-out and no full day of leave. Attendance % = (present + official work) / (present + official work + absent). Leave Pending = an absent day covered by a leave or official-work application not yet approved; it is not counted as absent.`
               : undefined
           }
         >
@@ -325,11 +339,13 @@ export default function TeamLevel() {
                 <h3 className="mb-2 text-sm font-semibold text-gray-700 dark:text-gray-300">
                   Today, {moment(report!.today).format("dddd DD MMM YYYY")}
                 </h3>
-                <div className="grid grid-cols-2 gap-3 md:grid-cols-6">
+                <div className="grid grid-cols-2 gap-3 md:grid-cols-7">
                   <Tile label="Team members" value={team.members} />
                   <Tile label="Present" value={team.today.present} tone="text-success-600" />
                   <Tile label="Late in" value={team.today.late} tone="text-warning-600" />
                   <Tile label="On leave" value={team.today.leave} tone="text-warning-600" />
+                  <Tile label="Leave pending" value={team.today.pending} tone="text-orange-600"
+                    hint="Applied, not yet approved" />
                   <Tile label="Official work" value={team.today.official} tone="text-blue-600" />
                   <Tile label="Absent" value={team.today.absent} tone="text-error-600"
                     hint={team.today.off ? `${team.today.off} off (holiday / weekend)` : undefined} />
@@ -344,7 +360,7 @@ export default function TeamLevel() {
                   <Tile label="Avg check-out" value={hhmm(team.avg_checkout)} />
                   <Tile label="Avg hours / day" value={team.avg_hours} hint={`Total ${team.total_hours} h`} />
                   <Tile label="Late ins" value={team.late_in} hint={`${team.early_out} early outs`} tone="text-warning-600" />
-                  <Tile label="Absent days" value={team.absent_days} hint={`${team.present_days} present days`} tone="text-error-600" />
+                  <Tile label="Absent days" value={team.absent_days} hint={`${team.present_days} present days${team.pending_days ? `, ${team.pending_days} leave pending` : ""}`} tone="text-error-600" />
                 </div>
               </div>
             </>
@@ -380,7 +396,7 @@ export default function TeamLevel() {
                 <Tile label="Attendance" value={percentText(person.attendance_percentage)}
                   tone={person.attendance_percentage != null && person.attendance_percentage < 75 ? "text-error-600" : "text-success-600"} />
                 <Tile label="Present / Absent" value={`${person.present} / ${person.absent}`}
-                  hint={`${person.official} official work`} />
+                  hint={`${person.official} official work${person.pending ? `, ${person.pending} leave pending` : ""}`} />
                 <Tile label="Avg check-in" value={hhmm(person.avg_checkin)} hint={`Earliest ${hhmm(person.first_checkin)}`} />
                 <Tile label="Avg check-out" value={hhmm(person.avg_checkout)} hint={`Latest ${hhmm(person.last_checkout)}`} />
                 <Tile label="Total hours" value={person.total_hours} hint={`Avg ${person.avg_hours} over ${person.hours_days} day(s)`} />
@@ -396,6 +412,15 @@ export default function TeamLevel() {
                     <span key={type}>{badge(TONES.leave, `${type}: ${count}`)}</span>
                   ))}
                   {person.short_leaves > 0 && badge(TONES.leave, `Short leaves: ${person.short_leaves}`)}
+                </div>
+              )}
+
+              {person.pending > 0 && (
+                <div className="mb-4 flex flex-wrap items-center gap-2 text-sm">
+                  <span className="font-medium text-gray-700 dark:text-gray-300">Leave pending approval (not counted as absent):</span>
+                  {Object.entries(person.pending_breakdown).map(([type, count]) => (
+                    <span key={type}>{badge(TONES.pending, `${type}: ${count}`)}</span>
+                  ))}
                 </div>
               )}
 
@@ -432,13 +457,13 @@ export default function TeamLevel() {
               pageSize={25}
               getExportHeaders={() => [
                 "ERP ID", "Name", "Designation", "Grade", "Section", "Sub-section", "Location", "Today",
-                "Present", "Absent", "Leave", "Official Work", "Late In", "Early Out", "Check-ins", "Check-outs",
+                "Present", "Absent", "Leave", "Leave Pending", "Official Work", "Late In", "Early Out", "Check-ins", "Check-outs",
                 "Avg Check-in", "Avg Check-out", "Total Hours", "Avg Hours / Day", "Attendance %",
               ]}
               getExportRows={(rows) =>
                 rows.map((e) => [
                   e.erp_id, e.name, e.designation, e.grade, e.section, e.sub_section, e.location, todayLabel(e.today),
-                  e.present, e.absent, e.leave, e.official, e.late_in, e.early_out, e.checkin_count, e.checkout_count,
+                  e.present, e.absent, e.leave, e.pending, e.official, e.late_in, e.early_out, e.checkin_count, e.checkout_count,
                   hhmm(e.avg_checkin), hhmm(e.avg_checkout), e.total_hours, e.avg_hours, percentText(e.attendance_percentage),
                 ])
               }

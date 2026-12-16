@@ -27,6 +27,12 @@ weekend > not yet reached > absent):
              worked and average hours a day, attendance %, and today's status;
   days       every employee-day, for the drill-down.
 
+Leave pending: a day that would be Absent but falls inside a leave or
+official-work application that is still pending (applied, not yet approved
+or rejected) is shown as "Leave Pending" instead, with the applied type. It
+is not counted as absent and, like leave, is left out of the attendance %.
+A pending short leave covers only some hours, so it does not count.
+
 Hours worked on a day = last check-out - first check-in, counted on days with
 both punches at least a minute apart and no full day of approved leave (the
 same days the average check-in / check-out are taken over).
@@ -36,7 +42,7 @@ days on leave, weekends, holidays and days not yet reached are left out.
 
 import json
 from collections import Counter
-from datetime import date, datetime
+from datetime import date, datetime, timedelta
 
 from django.http import JsonResponse
 from django.views.decorators.csrf import csrf_exempt
@@ -60,6 +66,7 @@ from .views import (
 TEAM_LEVEL_URI = "/attendance/team-level"
 INTERNEE = "Internee"
 FMT = "%Y-%m-%d %H:%M:%S"
+PENDING = "Leave Pending"
 
 
 def _parse(value):
@@ -91,6 +98,48 @@ def _worked_seconds(record):
     return (finish - start).total_seconds()
 
 
+def pending_applications(session, section_id, fromdate, todate):
+    """{(erp_id, "YYYY-MM-DD"): applied type} for every day of the range
+    covered by a still-pending leave (not a short leave) or official-work
+    application of an active employee in the section."""
+    rows = session.execute(text("""
+        SELECT erp_id, leave_type, CAST(start_date AS DATE) AS start_date,
+               CAST(end_date AS DATE) AS end_date
+        FROM leaves
+        WHERE status = 'pending'
+            AND LOWER(LTRIM(RTRIM(ISNULL(leave_type, '')))) <> 'short leave'
+            AND end_date >= :fromdate AND start_date <= :todate
+            AND erp_id IN (SELECT erp_id FROM employees WHERE flag = 1 AND section_id = :section_id)
+        UNION ALL
+        SELECT erp_id, leave_type, CAST(start_date AS DATE), CAST(end_date AS DATE)
+        FROM official_work_leaves
+        WHERE status = 'pending'
+            AND end_date >= :fromdate AND start_date <= :todate
+            AND erp_id IN (SELECT erp_id FROM employees WHERE flag = 1 AND section_id = :section_id)
+    """), {"section_id": section_id, "fromdate": fromdate, "todate": todate}).fetchall()
+
+    pending = {}
+    for row in rows:
+        start, end = max(row.start_date, fromdate), min(row.end_date, todate)
+        label = (row.leave_type or "").strip() or "Leave"
+        while start <= end:
+            pending.setdefault((row.erp_id, start.isoformat()), label)
+            start += timedelta(days=1)
+    return pending
+
+
+def mark_pending(records, pending):
+    """Turn each Absent day covered by a pending application into Leave
+    Pending (in place); every other day is left as it is."""
+    for record in records:
+        applied = pending.get((record["erp_id"], record["date"]))
+        if record["flag_type"] == "absent" and applied:
+            record["flag"] = f"{PENDING} ({applied})"
+            record["flag_type"] = "pending"
+            record["pending_leave"] = applied
+    return records
+
+
 def summarise_employee(days):
     """The figures for one employee from their day records (in date order)."""
     kinds = Counter(day["flag_type"] for day in days)
@@ -120,10 +169,12 @@ def summarise_employee(days):
         "present": kinds["present"],
         "absent": kinds["absent"],
         "leave": kinds["leave"],
+        "pending": kinds["pending"],
         "official": kinds["official"],
         "holiday": kinds["holiday"],
         "weekend": kinds["weekend"],
         "leave_breakdown": dict(leave_types),
+        "pending_breakdown": dict(Counter(d["pending_leave"] for d in days if d["flag_type"] == "pending")),
         "short_leaves": sum(1 for d in days if d.get("short_leave")),
         "late_in": sum(1 for d in days if d["late_status"] == "Late"),
         "early_out": sum(1 for d in days if d["early_status"] == "Early"),
@@ -146,7 +197,7 @@ def summarise_employee(days):
 def _team_figures(employees, today_status):
     """Headline numbers for the whole team."""
     all_in, all_out, worked_total, worked_days = [], [], 0.0, 0
-    present = absent = official = 0
+    present = absent = official = pending = 0
     for employee in employees:
         for day in employee["days"]:
             seconds = _worked_seconds(day)
@@ -163,6 +214,7 @@ def _team_figures(employees, today_status):
         present += employee["present"]
         absent += employee["absent"]
         official += employee["official"]
+        pending += employee["pending"]
 
     today = Counter(today_status.values())
     return {
@@ -171,6 +223,7 @@ def _team_figures(employees, today_status):
             "present": today["present"],
             "absent": today["absent"],
             "leave": today["leave"],
+            "pending": today["pending"],
             "official": today["official"],
             "off": today["holiday"] + today["weekend"],
             "late": sum(1 for e in employees if e["today"] and e["today"]["late_status"] == "Late"),
@@ -178,6 +231,7 @@ def _team_figures(employees, today_status):
         "present_days": present,
         "absent_days": absent,
         "official_days": official,
+        "pending_days": pending,
         "late_in": sum(e["late_in"] for e in employees),
         "early_out": sum(e["early_out"] for e in employees),
         "avg_checkin": _clock(_average_seconds(all_in)),
@@ -256,6 +310,7 @@ def build_team(day_records, today_records, profiles):
                 "flag": d["flag"],
                 "flag_type": d["flag_type"],
                 "short_leave": d.get("short_leave"),
+                "pending_leave": d.get("pending_leave"),
                 "on_leave": d.get("on_leave"),
                 "short_leave_start": d.get("short_leave_start"),
                 "short_leave_end": d.get("short_leave_end"),
@@ -321,6 +376,9 @@ def team_level_report(request):
         days = section_day_records(session, {**params, "fromdate": fromdate, "todate": todate}, section_filter)
         today = date.today()
         today_days = section_day_records(session, {**params, "fromdate": today, "todate": today}, section_filter)
+        pending = pending_applications(session, section_id, min(fromdate, today), max(todate, today))
+        mark_pending(days, pending)
+        mark_pending(today_days, pending)
         profiles = _profiles(session, section_id)
     finally:
         session.close()

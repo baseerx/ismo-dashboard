@@ -10,7 +10,7 @@ import jwt
 from django.conf import settings
 from django.test import SimpleTestCase
 
-from .team_report import build_team, summarise_employee
+from .team_report import build_team, mark_pending, summarise_employee
 
 
 def day(date, checkin="-", checkout="-", flag_type="present", late="-", early="-", **extra):
@@ -61,6 +61,32 @@ class SummaryTests(SimpleTestCase):
         self.assertEqual(team["avg_hours"], "7:40")
 
 
+class PendingLeaveTests(SimpleTestCase):
+    def test_absent_day_with_pending_application_is_leave_pending(self):
+        days = [
+            day("2026-12-01", "08:00", "16:00"),
+            day("2026-12-02", flag_type="absent"),
+            day("2026-12-03", flag_type="absent"),
+            day("2026-12-04", "08:00", "16:00"),          # pending but present: stays present
+        ]
+        pending = {(1, "2026-12-02"): "Casual Leave", (1, "2026-12-04"): "Casual Leave"}
+        mark_pending(days, pending)
+        self.assertEqual([d["flag_type"] for d in days], ["present", "pending", "absent", "present"])
+        self.assertEqual(days[1]["flag"], "Leave Pending (Casual Leave)")
+
+        s = summarise_employee(days)
+        self.assertEqual((s["present"], s["absent"], s["pending"]), (2, 1, 1))
+        self.assertEqual(s["pending_breakdown"], {"Casual Leave": 1})
+        # Pending is left out like leave: 2 present / (2 present + 1 absent).
+        self.assertEqual(s["attendance_percentage"], 66.7)
+
+    def test_team_counts_pending_today(self):
+        days = mark_pending([day("2026-12-01", flag_type="absent")], {(1, "2026-12-01"): "Official Tour"})
+        employees, team = build_team(days, days, {})
+        self.assertEqual((team["today"]["pending"], team["today"]["absent"], team["pending_days"]), (1, 0, 1))
+        self.assertEqual(employees[0]["days"][0]["pending_leave"], "Official Tour")
+
+
 def bearer(**payload):
     token = jwt.encode({"user_id": 7, "erpid": 500, "is_superuser": False, **payload},
                        settings.SECRET_KEY, algorithm="HS256")
@@ -84,8 +110,9 @@ class AccessTests(SimpleTestCase):
     @mock.patch("attendance.team_report.SessionLocal")
     @mock.patch("attendance.team_report.section_day_records", return_value=[])
     @mock.patch("attendance.team_report._profiles", return_value={})
+    @mock.patch("attendance.team_report.pending_applications", return_value={})
     @mock.patch("attendance.team_report._viewer")
-    def test_team_comes_from_the_token_not_the_body(self, viewer, _profiles, records, _session, _right):
+    def test_team_comes_from_the_token_not_the_body(self, viewer, _pending, _profiles, records, _session, _right):
         boss = mock.Mock(erp_id=500, section_id=3, grade_id=9, section="IT", grade="G-09")
         boss.name = "Boss"  # `name` is a Mock() argument of its own
         viewer.return_value = boss

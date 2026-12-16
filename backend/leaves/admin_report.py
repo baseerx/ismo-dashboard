@@ -85,7 +85,9 @@ def all_leaves(request):
     if (end - start).days > MAX_RANGE_DAYS:
         return JsonResponse({"error": "Choose a range of at most three years."}, status=400)
 
-    where = ["l.start_date <= :end", "l.end_date >= :start"]
+    # Retired / departed employees (flag = 0) are kept only in the employees
+    # list for audit; their leave is not reported.
+    where = ["l.start_date <= :end", "l.end_date >= :start", "e.flag = 1"]
     params = {"start": start, "end": end}
     if str(data.get("section") or "all") != "all":
         try:
