@@ -28,10 +28,12 @@ from notifications.service import (
     _describe,
     employee_label,
     notify,
+    notify_leave_cancelled,
     notify_leave_decision,
 )
 
 from .models import LeaveActionLog, LeaveModel
+from .permissions import is_leave_admin
 
 MIN_REMARKS = 3
 
@@ -335,7 +337,15 @@ def timeline(request, leave_id):
             })
 
     status = (leave.status or "pending").lower()
-    if status in ("approved", "rejected"):
+    if status == LeaveActionLog.CANCELLED:
+        entry = next((e for e in log if e.action == status), None)
+        steps.append({
+            "action": status,
+            "actor": (entry.actor_erp_id if entry else None) or leave.erp_id,
+            "at": _stamp(entry.created_at if entry else None),
+            "remarks": (entry.remarks if entry else None) or "",
+        })
+    elif status in ("approved", "rejected"):
         decision = next((e for e in log if e.action == status), None)
         steps.append({
             "action": status,
@@ -378,3 +388,35 @@ def timeline(request, leave_id):
         # Leaves applied before tracking began have no forwarding history.
         "complete_history": applied is not None,
     })
+
+
+@csrf_exempt
+@require_POST
+def cancel(request):
+    """Withdraw a pending leave before the approving officer decides it.
+
+    Open to the employee, to whoever entered it for them, and to the leave
+    administrator (ERP 546). A decided leave cannot be cancelled here.
+    """
+    me, _, refusal = viewer(request)
+    if refusal:
+        return JsonResponse({"error": refusal}, status=401)
+    try:
+        data = json.loads(request.body.decode("utf-8") or "{}")
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({"error": "The request was not readable."}, status=400)
+    leave = LeaveModel.objects.filter(pk=data.get("id")).first()
+    if leave is None:
+        return JsonResponse({"error": "Leave request not found."}, status=404)
+    owners = {int(leave.erp_id or 0), int(leave.entry_made_by or 0)}
+    if me not in owners and not is_leave_admin(me):
+        return JsonResponse({"error": "Only the employee, or whoever applied for them, can cancel this leave."}, status=403)
+    reason = (data.get("reason") or "").strip()
+    with transaction.atomic():
+        # Conditional update so an approval landing at the same moment wins.
+        updated = LeaveModel.objects.filter(pk=leave.pk, status__iexact="pending").update(status=LeaveActionLog.CANCELLED)
+        if not updated:
+            return JsonResponse({"error": "Only a pending leave can be cancelled; this one has already been decided."}, status=409)
+        log_step(leave, LeaveActionLog.CANCELLED, actor=me, remarks=reason or "Cancelled before approval.")
+    notify_leave_cancelled(leave, actor_erp_id=me)
+    return JsonResponse({"message": "Leave request cancelled.", "id": leave.pk, "status": LeaveActionLog.CANCELLED})

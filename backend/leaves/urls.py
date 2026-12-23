@@ -21,6 +21,8 @@ urlpatterns = [
     path("forward/", workflow.forward, name="forward_leave"),
     path("forward-options/<int:leave_id>/", workflow.forward_options, name="forward_leave_options"),
     path("timeline/<int:leave_id>/", workflow.timeline, name="leave_timeline"),
+    # Withdraw a pending leave (the employee, whoever entered it, or ERP 546).
+    path("cancel/", workflow.cancel, name="cancel_leave"),
     # All Leaves Report: ERP 546 only (admin_report.LEAVE_ADMIN_ERP_IDS).
     path("all-leaves/", admin_report.all_leaves, name="all_leaves_report"),
     path("admin-edit/", admin_report.edit_leave, name="admin_edit_leave"),

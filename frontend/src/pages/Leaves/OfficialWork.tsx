@@ -11,9 +11,11 @@ import { ColumnDef } from "@tanstack/react-table";
 import DatePicker from "../../components/form/date-picker";
 import {
   AUTO_APPROVE_MIN_GRADE,
-  approverChoices,
+  applicantChoices,
   findApprovingAuthority,
   gradeRank,
+  isLeaveAdmin,
+  sectionApproverChoices,
 } from "../../utils/sectionHead";
 import { useDepartmentSectionId } from "../../utils/useDepartmentSection";
 import SearchableDropdown from "../../components/form/input/SearchableDropDown";
@@ -160,19 +162,55 @@ export default function OfficialWork() {
     setData((prev) => ({ ...prev, ...selfDefaults.current }));
   }, [employeesData, departmentSectionId]);
 
-  // Section Head choices: the applicant's own section first, most senior
-  // first, matching Apply Leave.
-  const headOptions = useMemo(() => {
-    const self = employeesData.find(
-      (e: any) => Number(e.erp_id) === Number(user.erpid)
-    );
+  // The employee the request is for (the signed-in user by default; anyone
+  // for ERP 546, who applies for employees without a login).
+  const applicant = useMemo(
+    () => employeesData.find((e: any) => Number(e.erp_id) === Number(data.erp_id)),
+    [employeesData, data.erp_id]
+  );
 
-    // MG-10 and above: the department head (CEO) heads the list.
-    return approverChoices(employeesData, self, departmentSectionId).map((e: any) => ({
-      label: `${e.name} (${e.erp_id})${e.grade ? ` · ${e.grade}` : ""}`,
-      value: `${e.erp_id}-${e.id}`,
+  // Section Head choices: the applicant's own section only, most senior
+  // first, matching Apply Leave (MG-10 and above: the CEO heads the list).
+  // The server enforces the same rule.
+  const headOptions = useMemo(
+    () =>
+      sectionApproverChoices(employeesData, applicant, departmentSectionId).map((e: any) => ({
+        label: `${e.name} (${e.erp_id})${e.grade ? ` · ${e.grade}` : ""}`,
+        value: `${e.erp_id}-${e.id}`,
+      })),
+    [employeesData, applicant, departmentSectionId]
+  );
+
+  // A different applicant: send it to their approver, and auto-approve only
+  // if the applicant (not whoever is entering it) is grade 9 or above.
+  useEffect(() => {
+    if (!applicant || !initializedSelf.current) return;
+    const allowed = headOptions.some((opt) => opt.value.split("-")[0] === String(data.head_erpid));
+    const status = gradeRank(applicant) >= AUTO_APPROVE_MIN_GRADE ? "approved" : "pending";
+    if (allowed && data.status === status) return;
+    const fallback = findApprovingAuthority(employeesData, applicant, departmentSectionId);
+    setData((prev) => ({
+      ...prev,
+      status,
+      head_erpid: allowed ? prev.head_erpid : fallback ? fallback.erp_id : "",
     }));
-  }, [employeesData, user.erpid, departmentSectionId]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [applicant, headOptions]);
+
+  const cancelRequest = async (row: AttendanceRow) => {
+    if (!window.confirm(`Cancel this ${row.leave_type || "official work"} request (${row.start_date} to ${row.end_date})?`)) return;
+    try {
+      const token = localStorage.getItem("token");
+      await axios.post("/officialwork/cancel/", { id: row.id }, {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
+      toast.success("Official work request cancelled");
+      getEmployeesLeaves();
+    } catch (error: any) {
+      toast.error(error?.response?.data?.error || "Failed to cancel the request");
+      getEmployeesLeaves();
+    }
+  };
 
   const selectedEmployee = employeesData.find(
     (e: any) => Number(e.erp_id) === Number(data.erp_id)
@@ -291,7 +329,9 @@ export default function OfficialWork() {
       cell: ({ getValue }) => {
         const value = getValue<string>();
         const color =
-          value?.toLowerCase() === "pending" ||
+          value?.toLowerCase() === "cancelled"
+            ? "inline-flex items-center px-6 py-0.5 justify-center gap-1 rounded-full font-semibold text-theme-lg bg-gray-100 text-gray-600 dark:bg-white/5 dark:text-gray-400"
+            : value?.toLowerCase() === "pending" ||
           value?.toLowerCase() === "rejected"
             ? "inline-flex items-center px-6 py-0.5 justify-center gap-1 rounded-full font-semibold text-theme-lg bg-warning-50 text-warning-600 dark:bg-warning-500/15 dark:text-warning-500"
             : value?.toLowerCase() === "approved"
@@ -305,8 +345,17 @@ export default function OfficialWork() {
       id: "actions-approve",
       cell: ({ row }) => {
         const user = JSON.parse(localStorage.getItem("user") || "{}");
-        return row.original.status?.toLowerCase() === "pending" &&
-          row.original.head_erpid === user.erpid ? (
+        const pending = row.original.status?.toLowerCase() === "pending";
+        // The employee (or ERP 546) can withdraw it until it is decided.
+        const canCancel =
+          pending &&
+          (Number(row.original.erp_id) === Number(user.erpid) || isLeaveAdmin(user.erpid));
+        const cancelButton = canCancel ? (
+          <Button size="xs" variant="outline" onClick={() => cancelRequest(row.original)}>
+            Cancel
+          </Button>
+        ) : null;
+        return pending && row.original.head_erpid === user.erpid ? (
           <div className="flex gap-2">
             <Button
               size="xs"
@@ -326,15 +375,17 @@ export default function OfficialWork() {
             >
               Reject
             </Button>
+            {cancelButton}
           </div>
-        ) : null;
+        ) : cancelButton;
       },
     },
   ];
   const fetchEmployeesOptions = async () => {
     try {
       const response = await axios.get("/users/employees/");
-      const employees = response.data.map((employee: any) => ({
+      // ERP 546 may apply for anyone; everyone else for their own section.
+      const employees = applicantChoices(response.data, user.erpid).map((employee: any) => ({
         label: `${employee.name} (${employee.erp_id})`,
         value: employee.erp_id + "-" + employee.id, // Assuming employee.id is the unique identifier
       }));
@@ -372,7 +423,12 @@ export default function OfficialWork() {
         return;
       }
       if (window.confirm("Are you sure you want to apply for this official work?")) {
-        const response = await axios.post("/officialwork/apply/", data);
+        // The server checks who is applying (ERP 546: anyone; others: their
+        // own section) from the sign-in.
+        const token = localStorage.getItem("token");
+        const response = await axios.post("/officialwork/apply/", data, {
+          headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+        });
         console.log("Response:", response.data);
       } else {
         return;
@@ -458,11 +514,7 @@ export default function OfficialWork() {
                 options={options}
                 placeholder="Select a employee"
                 label={
-                  gradeRank(
-                    employeesData.find(
-                      (e: any) => Number(e.erp_id) === Number(user.erpid)
-                    )
-                  ) < AUTO_APPROVE_MIN_GRADE
+                  gradeRank(applicant) < AUTO_APPROVE_MIN_GRADE
                     ? `Employees`
                     : `Employee  (Status for Grade 9 and above is auto approved)`
                 }

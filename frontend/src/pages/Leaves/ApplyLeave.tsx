@@ -18,7 +18,7 @@ import TextArea from "../../components/form/input/TextArea";
 import Input from "../../components/form/input/InputField";
 import Badge from "../../components/ui/badge/Badge";
 import { LeaveIcon, InfoIcon } from "../../icons";
-import { findApprovingAuthority, sectionApproverChoices } from "../../utils/sectionHead";
+import { applicantChoices, findApprovingAuthority, isLeaveAdmin, sectionApproverChoices } from "../../utils/sectionHead";
 import { useDepartmentSectionId } from "../../utils/useDepartmentSection";
 import LeaveDecisionModal, { DecisionAction } from "../../components/leaves/LeaveDecisionModal";
 import LeaveTimelineModal from "../../components/leaves/LeaveTimelineModal";
@@ -437,12 +437,33 @@ export default function IndividualAttendance() {
     );
   };
 
+  /** Pending, and this user is the employee, entered it for them, or is ERP 546. */
+  const canCancel = (row: AttendanceRow) =>
+    row.status?.toLowerCase() === "pending" &&
+    (Number(row.erp_id) === Number(user.erpid) ||
+      Number(row.entry_made_by) === Number(user.erpid) ||
+      isLeaveAdmin(user.erpid));
+
+  const cancelLeave = async (row: AttendanceRow) => {
+    if (!window.confirm(`Cancel this ${row.leave_type} request (${row.start_date} to ${row.end_date})? The approver will be told.`)) return;
+    try {
+      const token = localStorage.getItem("token");
+      await axios.post("/leaves/cancel/", { id: row.id }, {
+        headers: token ? { Authorization: `Bearer ${token}` } : undefined,
+      });
+      toast.success("Leave request cancelled");
+    } catch (error: any) {
+      toast.error(error?.response?.data?.error || "Failed to cancel the leave request");
+    }
+    getEmployeesLeaves();
+  };
+
   /** Pending, and this user is the one who approves it. */
   const awaitsMe = (row: AttendanceRow) =>
     row.status?.toLowerCase() === "pending" && String(row.head_erpid) === String(user.erpid);
 
   // Status tabs above the table: each status on its own, with its count.
-  type StatusTab = "awaiting" | "pending" | "approved" | "rejected" | "all";
+  type StatusTab = "awaiting" | "pending" | "approved" | "rejected" | "cancelled" | "all";
   // Approved records by default; the other tabs are one click away.
   const [statusTab, setStatusTab] = useState<StatusTab>("approved");
   const statusOf = (row: AttendanceRow) => (row.status ?? "").toLowerCase();
@@ -479,6 +500,7 @@ export default function IndividualAttendance() {
       pending: leaves.filter((row) => statusOf(row) === "pending").length,
       approved: leaves.filter((row) => statusOf(row) === "approved").length,
       rejected: leaves.filter((row) => statusOf(row) === "rejected").length,
+      cancelled: leaves.filter((row) => statusOf(row) === "cancelled").length,
       all: leaves.length,
     }),
     [leaves, awaitingCount]
@@ -527,6 +549,8 @@ export default function IndividualAttendance() {
             "remarks",
             "decided_by_name",
             "decided_at",
+            // Whoever entered it may cancel it while pending.
+            "entry_made_by",
           ]);
           return picked;
         }
@@ -627,7 +651,9 @@ export default function IndividualAttendance() {
       cell: ({ getValue }) => {
         const value = getValue<string>();
         const color =
-          value?.toLowerCase() === "pending"
+          value?.toLowerCase() === "cancelled"
+            ? "inline-flex items-center px-6 py-0.5 justify-center gap-1 rounded-full font-semibold text-theme-lg bg-gray-100 text-gray-600 dark:bg-white/5 dark:text-gray-400"
+            : value?.toLowerCase() === "pending"
             ? "inline-flex items-center px-6 py-0.5 justify-center gap-1 rounded-full font-semibold text-theme-lg bg-warning-50 text-warning-600 dark:bg-warning-500/15 dark:text-warning-500"
             : value?.toLowerCase() === "rejected"
             ? "inline-flex items-center px-6 py-0.5 justify-center gap-1 rounded-full font-semibold text-theme-lg bg-error-50 text-error-600 dark:bg-error-500/15 dark:text-error-500"
@@ -676,6 +702,11 @@ export default function IndividualAttendance() {
               </Button>
             </>
           )}
+          {canCancel(row.original) && (
+            <Button size="xs" variant="outline" onClick={() => cancelLeave(row.original)}>
+              Cancel
+            </Button>
+          )}
           <button
             type="button"
             onClick={() => row.original.id && setTrackId(row.original.id)}
@@ -703,7 +734,8 @@ export default function IndividualAttendance() {
   const fetchEmployeesOptions = async () => {
     try {
       const response = await axios.get("/users/employees/");
-      const employees = response.data.map((employee: any) => ({
+      // ERP 546 may apply for anyone; everyone else for their own section.
+      const employees = applicantChoices(response.data, user.erpid).map((employee: any) => ({
         label: `${employee.name} (${employee.erp_id})`,
         value: employee.erp_id + "-" + employee.id, // Assuming employee.id is the unique identifier
       }));
@@ -769,6 +801,10 @@ export default function IndividualAttendance() {
       if (window.confirm("Are you sure you want to apply for this leave?")) {
         try {
           let response;
+          // The server checks who is applying (ERP 546: anyone; others: their
+          // own section) from the sign-in.
+          const token = localStorage.getItem("token");
+          const authHeader = token ? { Authorization: `Bearer ${token}` } : {};
           if (attachment && attachmentAllowed) {
             // Multipart when a medical record is attached. Content-Type is
             // left unset so the browser adds the multipart boundary — the
@@ -781,10 +817,10 @@ export default function IndividualAttendance() {
             });
             form.append("attachment", attachment);
             response = await axios.post("/leaves/apply/", form, {
-              headers: { "Content-Type": undefined },
+              headers: { "Content-Type": undefined, ...authHeader },
             });
           } else {
-            response = await axios.post("/leaves/apply/", data);
+            response = await axios.post("/leaves/apply/", data, { headers: authHeader });
           }
           console.log("Leave application response:", response.data);
         } catch (error: any) {
@@ -1216,6 +1252,7 @@ export default function IndividualAttendance() {
                 { key: "pending", label: "Pending", tone: "warning" },
                 { key: "approved", label: "Approved", tone: "success" },
                 { key: "rejected", label: "Rejected", tone: "error" },
+                { key: "cancelled", label: "Cancelled", tone: "gray" },
                 { key: "all", label: "All", tone: "gray" },
               ] as { key: StatusTab; label: string; tone: string }[]
             )

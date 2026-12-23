@@ -16,14 +16,19 @@ import LeaveTimelineModal from "../../components/leaves/LeaveTimelineModal";
 import axios from "../../api/axios";
 
 /**
- * All Leaves Report: every employee's leaves, with Edit and Delete.
+ * All Leaves Report: every employee's leaves and official work, with Edit and
+ * Delete.
  *
  * Only the leave administrator (ERP 546) can open it; the server refuses
- * everyone else (leaves/admin_report.py). Edits are recorded on the leave's
- * Track log, and the database keeps a copy of every edited or deleted row.
+ * everyone else (leaves/admin_report.py). Leave edits are recorded on the
+ * leave's Track log, and the database keeps a copy of every edited or deleted
+ * row (leaves and official work alike).
  */
 
+type Kind = "leave" | "official";
+
 type Row = {
+  kind: Kind;
   id: number;
   erp_id: number;
   name: string;
@@ -49,6 +54,7 @@ type Row = {
 };
 
 type Draft = {
+  kind: Kind;
   id: number;
   leave_type: string;
   start_date: string;
@@ -78,6 +84,8 @@ const statusTone = (status: string) =>
     ? "bg-success-50 text-success-600 dark:bg-success-500/15 dark:text-success-500"
     : status === "rejected"
     ? "bg-error-50 text-error-600 dark:bg-error-500/15 dark:text-error-500"
+    : status === "cancelled"
+    ? "bg-gray-100 text-gray-600 dark:bg-white/5 dark:text-gray-400"
     : "bg-warning-50 text-warning-600 dark:bg-warning-500/15 dark:text-warning-500";
 
 const STATUS_OPTIONS = [
@@ -85,7 +93,16 @@ const STATUS_OPTIONS = [
   { value: "pending", label: "Pending" },
   { value: "approved", label: "Approved" },
   { value: "rejected", label: "Rejected" },
+  { value: "cancelled", label: "Cancelled" },
 ];
+
+const KIND_OPTIONS = [
+  { value: "all", label: "Leaves and official work" },
+  { value: "leave", label: "Leaves only" },
+  { value: "official", label: "Official work only" },
+];
+
+const rowKey = (row: { kind: Kind; id: number }) => `${row.kind}-${row.id}`;
 
 const fyStart = () => {
   const today = moment();
@@ -100,6 +117,8 @@ export default function AllLeavesReport() {
   const [section, setSection] = useState("all");
   const [status, setStatus] = useState("all");
   const [leaveType, setLeaveType] = useState("all");
+  const [kind, setKind] = useState("all");
+  const [officialTypes, setOfficialTypes] = useState<string[]>([]);
   const [sections, setSections] = useState<{ value: string; label: string }[]>([{ value: "all", label: "All sections" }]);
   const [leaveTypes, setLeaveTypes] = useState<string[]>([]);
   const [rows, setRows] = useState<Row[]>([]);
@@ -142,10 +161,11 @@ export default function AllLeavesReport() {
       try {
         const response = await axios.post(
           "/leaves/all-leaves/",
-          { fromdate: fromDate, todate: toDate, section, status, leave_type: leaveType },
+          { fromdate: fromDate, todate: toDate, section, status, leave_type: leaveType, kind },
           { headers: authHeaders() }
         );
         setRows(response.data?.rows ?? []);
+        setOfficialTypes(response.data?.official_work_types ?? []);
         setProblem(null);
       } catch (error) {
         setRows([]);
@@ -154,7 +174,7 @@ export default function AllLeavesReport() {
         if (!quiet) setLoading(false);
       }
     },
-    [fromDate, toDate, section, status, leaveType]
+    [fromDate, toDate, section, status, leaveType, kind]
   );
 
   useEffect(() => {
@@ -165,6 +185,7 @@ export default function AllLeavesReport() {
     setEditError(null);
     setDraftRow(row);
     setDraft({
+      kind: row.kind,
       id: row.id,
       leave_type: row.leave_type,
       start_date: row.start_date,
@@ -189,7 +210,8 @@ export default function AllLeavesReport() {
         { headers: authHeaders() }
       );
       const changed: string[] = response.data?.changed ?? [];
-      toast.success(changed.length ? "Leave updated" : "Nothing was changed");
+      const noun = draft.kind === "official" ? "Official work" : "Leave";
+      toast.success(changed.length ? `${noun} updated` : "Nothing was changed");
       setDraft(null);
       if (changed.length) load(true);
     } catch (error) {
@@ -203,9 +225,9 @@ export default function AllLeavesReport() {
     if (!deleting) return;
     setSaving(true);
     try {
-      await axios.post("/leaves/admin-delete/", { id: deleting.id }, { headers: authHeaders() });
-      setRows((current) => current.filter((row) => row.id !== deleting.id));
-      toast.success("Leave deleted");
+      await axios.post("/leaves/admin-delete/", { id: deleting.id, kind: deleting.kind }, { headers: authHeaders() });
+      setRows((current) => current.filter((row) => rowKey(row) !== rowKey(deleting)));
+      toast.success(deleting.kind === "official" ? "Official work deleted" : "Leave deleted");
       setDeleting(null);
     } catch (error) {
       toast.error(errorText(error, "The leave could not be deleted"));
@@ -214,11 +236,18 @@ export default function AllLeavesReport() {
     }
   };
 
+  // Filter choices cover both; the edit dialog offers only the record's own kind.
   const typeOptions = useMemo(() => {
-    const names = new Set(leaveTypes);
+    const names = new Set([...leaveTypes, ...officialTypes]);
     rows.forEach((row) => row.leave_type && names.add(row.leave_type));
     return [...names].sort().map((name) => ({ value: name, label: name }));
-  }, [leaveTypes, rows]);
+  }, [leaveTypes, officialTypes, rows]);
+  const editTypeOptions = useMemo(() => {
+    if (!draft) return [];
+    const names = new Set(draft.kind === "official" ? officialTypes : leaveTypes);
+    rows.forEach((row) => row.kind === draft.kind && row.leave_type && names.add(row.leave_type));
+    return [...names].sort().map((name) => ({ value: name, label: name }));
+  }, [draft, leaveTypes, officialTypes, rows]);
 
   const counts = useMemo(
     () => ({
@@ -226,6 +255,8 @@ export default function AllLeavesReport() {
       pending: rows.filter((r) => r.status === "pending").length,
       approved: rows.filter((r) => r.status === "approved").length,
       rejected: rows.filter((r) => r.status === "rejected").length,
+      cancelled: rows.filter((r) => r.status === "cancelled").length,
+      official: rows.filter((r) => r.kind === "official").length,
       employees: new Set(rows.map((r) => r.erp_id)).size,
     }),
     [rows]
@@ -253,7 +284,23 @@ export default function AllLeavesReport() {
       ),
     },
     { accessorKey: "section", header: "Section" },
-    { accessorKey: "leave_type", header: "Leave Type" },
+    {
+      id: "kind",
+      header: "Record",
+      accessorFn: (row) => (row.kind === "official" ? "Official work" : "Leave"),
+      cell: ({ row }) => (
+        <span
+          className={`inline-flex whitespace-nowrap rounded-full px-2.5 py-0.5 text-xs font-medium ${
+            row.original.kind === "official"
+              ? "bg-blue-light-50 text-blue-light-600 dark:bg-blue-light-500/15 dark:text-blue-light-400"
+              : "bg-gray-100 text-gray-700 dark:bg-white/5 dark:text-gray-300"
+          }`}
+        >
+          {row.original.kind === "official" ? "Official work" : "Leave"}
+        </span>
+      ),
+    },
+    { accessorKey: "leave_type", header: "Type" },
     {
       id: "period",
       header: "Period",
@@ -338,19 +385,23 @@ export default function AllLeavesReport() {
           >
             Delete
           </button>
-          <button
-            type="button"
-            onClick={() => setTrackId(row.original.id)}
-            className="rounded-lg border border-brand-200 px-3 py-1 text-xs font-medium text-brand-600 hover:bg-brand-50 dark:border-brand-500/30 dark:text-brand-400"
-          >
-            Track
-          </button>
+          {/* Official work has no tracking log. */}
+          {row.original.kind === "leave" && (
+            <button
+              type="button"
+              onClick={() => setTrackId(row.original.id)}
+              className="rounded-lg border border-brand-200 px-3 py-1 text-xs font-medium text-brand-600 hover:bg-brand-50 dark:border-brand-500/30 dark:text-brand-400"
+            >
+              Track
+            </button>
+          )}
         </div>
       ),
     },
   ];
 
-  const isShort = draft?.leave_type.toLowerCase() === SHORT_LEAVE;
+  const isOfficial = draft?.kind === "official";
+  const isShort = !isOfficial && draft?.leave_type.toLowerCase() === SHORT_LEAVE;
   const inputClass =
     "h-11 w-full rounded-lg border border-gray-300 bg-transparent px-4 text-sm text-gray-800 focus:border-brand-300 focus:outline-none dark:border-gray-700 dark:text-white/90";
 
@@ -362,9 +413,9 @@ export default function AllLeavesReport() {
       <div className="space-y-6">
         <ComponentCard
           title="All Leaves Report"
-          desc="Every employee's leaves that overlap the chosen dates. Edit corrects a leave's details or status; Delete removes it. Both are recorded."
+          desc="Every employee's leaves and official work that overlap the chosen dates. Edit corrects a record's details or status; Delete removes it. Both are recorded."
         >
-          <div className="mb-4 grid grid-cols-1 gap-4 md:grid-cols-5">
+          <div className="mb-4 grid grid-cols-1 gap-4 md:grid-cols-3 xl:grid-cols-6">
             <div>
               <Label htmlFor="al-from">From</Label>
               <DateField id="al-from" value={fromDate} onChange={setFromDate} placeholder="From date" />
@@ -378,12 +429,16 @@ export default function AllLeavesReport() {
               <Select options={sections} value={section} onChange={setSection} placeholder="All sections" className="dark:bg-dark-900" />
             </div>
             <div>
-              <Label>Leave type</Label>
+              <Label>Record</Label>
+              <Select options={KIND_OPTIONS} value={kind} onChange={setKind} placeholder="Leaves and official work" className="dark:bg-dark-900" />
+            </div>
+            <div>
+              <Label>Type</Label>
               <Select
-                options={[{ value: "all", label: "All leave types" }, ...typeOptions]}
+                options={[{ value: "all", label: "All types" }, ...typeOptions]}
                 value={leaveType}
                 onChange={setLeaveType}
-                placeholder="All leave types"
+                placeholder="All types"
                 className="dark:bg-dark-900"
               />
             </div>
@@ -399,13 +454,15 @@ export default function AllLeavesReport() {
             </p>
           )}
 
-          <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-5">
+          <div className="mb-4 grid grid-cols-2 gap-3 md:grid-cols-4 xl:grid-cols-7">
             {[
-              ["Leaves", counts.total],
+              ["Records", counts.total],
+              ["Official work", counts.official],
               ["Employees", counts.employees],
               ["Pending", counts.pending],
               ["Approved", counts.approved],
               ["Rejected", counts.rejected],
+              ["Cancelled", counts.cancelled],
             ].map(([label, value]) => (
               <div key={label} className="rounded-xl border border-gray-200 px-4 py-3 dark:border-gray-800">
                 <div className="text-xs text-gray-500 dark:text-gray-400">{label}</div>
@@ -425,12 +482,13 @@ export default function AllLeavesReport() {
               fromdate={fromDate}
               todate={toDate}
               getExportHeaders={() => [
-                "ERP ID", "Name", "Designation", "Grade", "Section", "Leave Type", "Start Date", "End Date",
+                "ERP ID", "Name", "Designation", "Grade", "Section", "Record", "Type", "Start Date", "End Date",
                 "Time", "Days", "Applied On", "Reason", "Approver ERP", "Approver", "Status", "Remarks",
               ]}
               getExportRows={(data) =>
                 data.map((r) => [
-                  r.erp_id, r.name, r.designation, r.grade, r.section, r.leave_type, r.start_date, r.end_date,
+                  r.erp_id, r.name, r.designation, r.grade, r.section,
+                  r.kind === "official" ? "Official work" : "Leave", r.leave_type, r.start_date, r.end_date,
                   r.start_time && r.end_time ? `${r.start_time} - ${r.end_time}` : "", r.total_days,
                   r.created_at ? moment(r.created_at).format("DD-MM-YYYY HH:mm") : "", r.reason,
                   r.head_erpid ?? "", r.head_name, r.status, r.remarks,
@@ -444,18 +502,20 @@ export default function AllLeavesReport() {
       {draft && draftRow && (
         <Modal isOpen onClose={() => !saving && setDraft(null)} className="max-w-[640px] m-4">
           <div className="max-h-[85vh] overflow-y-auto p-6 sm:p-8">
-            <h4 className="mb-1 text-xl font-semibold text-gray-800 dark:text-white/90">Edit leave</h4>
+            <h4 className="mb-1 text-xl font-semibold text-gray-800 dark:text-white/90">
+              {isOfficial ? "Edit official work" : "Edit leave"}
+            </h4>
             <p className="mb-5 text-sm text-gray-500 dark:text-gray-400">
               {draftRow.name} (ERP {draftRow.erp_id}) · {draftRow.section}
             </p>
             <div className="grid grid-cols-1 gap-4 sm:grid-cols-2">
               <div>
-                <Label>Leave type</Label>
+                <Label>{isOfficial ? "Official work type" : "Leave type"}</Label>
                 <Select
-                  options={typeOptions}
+                  options={editTypeOptions}
                   value={draft.leave_type}
                   onChange={(value) => setDraft({ ...draft, leave_type: value })}
-                  placeholder="Leave type"
+                  placeholder={isOfficial ? "Official work type" : "Leave type"}
                   className="dark:bg-dark-900"
                 />
               </div>
@@ -514,6 +574,7 @@ export default function AllLeavesReport() {
                 <Label htmlFor="edit-reason">Reason</Label>
                 <TextArea id="edit-reason" rows={2} value={draft.reason} onChange={(value) => setDraft({ ...draft, reason: value })} placeholder="Employee's reason" />
               </div>
+              {!isOfficial && (
               <div className="sm:col-span-2">
                 <Label htmlFor="edit-remarks">
                   Approver remarks {draft.status === "rejected" && <span className="text-error-500">* required when rejected</span>}
@@ -527,6 +588,7 @@ export default function AllLeavesReport() {
                   error={draft.status === "rejected" && draft.remarks.trim().length < 3}
                 />
               </div>
+              )}
             </div>
             {editError && <p className="mt-3 text-sm text-error-500">{editError}</p>}
             <div className="mt-6 flex justify-end gap-3">
@@ -544,13 +606,17 @@ export default function AllLeavesReport() {
       {deleting && (
         <Modal isOpen onClose={() => !saving && setDeleting(null)} className="max-w-[480px] m-4">
           <div className="p-6 sm:p-8">
-            <h4 className="mb-2 text-xl font-semibold text-gray-800 dark:text-white/90">Delete this leave?</h4>
+            <h4 className="mb-2 text-xl font-semibold text-gray-800 dark:text-white/90">
+              {deleting.kind === "official" ? "Delete this official work?" : "Delete this leave?"}
+            </h4>
             <p className="text-sm text-gray-600 dark:text-gray-400">
               {deleting.name} (ERP {deleting.erp_id}) · {deleting.leave_type} · {period(deleting)} ·{" "}
               <span className="capitalize">{deleting.status}</span>
             </p>
             <p className="mt-3 text-sm text-gray-500 dark:text-gray-400">
-              It will disappear from the employee's leaves and every report, and their balance will be restored. A copy is kept in the database log.
+              {deleting.kind === "official"
+                ? "It will disappear from the employee's official work and every report. A copy is kept in the database log."
+                : "It will disappear from the employee's leaves and every report, and their balance will be restored. A copy is kept in the database log."}
             </p>
             <div className="mt-6 flex justify-end gap-3">
               <Button size="sm" variant="outline" onClick={() => setDeleting(null)} disabled={saving}>
@@ -562,7 +628,7 @@ export default function AllLeavesReport() {
                 disabled={saving}
                 className="rounded-lg bg-error-500 px-4 py-2 text-sm font-medium text-white hover:bg-error-600 disabled:opacity-50"
               >
-                {saving ? "Deleting..." : "Delete leave"}
+                {saving ? "Deleting..." : deleting.kind === "official" ? "Delete official work" : "Delete leave"}
               </button>
             </div>
           </div>

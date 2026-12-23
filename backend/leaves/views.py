@@ -3,6 +3,7 @@ from django.http import JsonResponse, FileResponse
 from django.conf import settings
 from django.core.files.base import ContentFile
 from .models import LeaveActionLog, LeaveModel, LeaveTypeCountModel
+from .permissions import applicant_refusal
 from .workflow import log_step, viewer
 from django.views.decorators.http import require_GET,require_POST
 from django.views.decorators.csrf import csrf_exempt
@@ -151,7 +152,8 @@ def get_leave_requests(request,erpid):
             l.remarks,
             l.decided_by,
             (SELECT TOP 1 name FROM employees WHERE erp_id = l.decided_by ORDER BY flag DESC) AS decided_by_name,
-            l.decided_at
+            l.decided_at,
+            l.entry_made_by
         FROM leaves l
         LEFT JOIN employees e
             ON l.erp_id = e.erp_id
@@ -211,6 +213,8 @@ def get_leave_requests(request,erpid):
             "decided_by": row[15],
             "decided_by_name": row[16],
             "decided_at": row[17].strftime('%Y-%m-%d %H:%M:%S') if row[17] else None,
+            # Who entered it, so they (as well as the employee) can cancel it.
+            "entry_made_by": row[18] or None,
             **attachments.get(row[0], no_attachment),
         })
     sessions.close()
@@ -1593,6 +1597,15 @@ def create_leave_request(request):
                 status=400
             )
 
+        # Who is applying comes from the sign-in. Only the leave administrator
+        # (ERP 546) may apply for anyone; everyone else for their own section.
+        maker, _, sign_in_refusal = viewer(request)
+        if sign_in_refusal:
+            return JsonResponse({"error": sign_in_refusal}, status=401)
+        refusal = applicant_refusal(maker, erp_id)
+        if refusal:
+            return JsonResponse({"error": refusal}, status=403)
+
         # The approver must be in the applicant's own section (MG-10 and
         # above may also go to the CEO).
         refusal = approver_refusal(erp_id, data.get("head"))
@@ -1870,7 +1883,7 @@ def create_leave_request(request):
             erp_id=erp_id,
             employee_id=employee_id,
             head_erpid=data.get("head", 0),
-            entry_made_by=data.get("entry_made_by", 0),
+            entry_made_by=maker,
             leave_type=leave_type,
             reason=data.get("reason", ""),
             total_days=requested_days,

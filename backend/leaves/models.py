@@ -49,12 +49,15 @@ class LeaveActionLog(models.Model):
     applied:   actor applied (or entered it for the employee); to = approver.
     forwarded: actor (the approver at the time) sent it on; from -> to.
     approved / rejected: actor decided it, with remarks.
+    cancelled: actor (the employee, whoever entered it, or the leave
+               administrator) withdrew it while still pending.
 
     Leaves applied before this log existed have no rows; the Track view fills
     in what it can from the leave itself.
     """
 
     APPLIED, FORWARDED, APPROVED, REJECTED = "applied", "forwarded", "approved", "rejected"
+    CANCELLED = "cancelled"
 
     leave = models.ForeignKey(LeaveModel, on_delete=models.CASCADE, related_name="log")
     action = models.CharField(max_length=20)

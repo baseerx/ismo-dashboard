@@ -13,8 +13,11 @@ from holidays.models import Holiday
 # The 1 July -> 30 June rule lives with the leave views, which own the
 # financial-year concept in this project. Imported rather than copied so the
 # two tables can never disagree on the year they are showing.
-from leaves.views import current_financial_year
+from leaves.permissions import applicant_refusal, is_leave_admin
+from leaves.views import approver_refusal, current_financial_year
+from leaves.workflow import viewer
 from notifications.service import (
+    notify_official_work_cancelled,
     notify_official_work_decision,
     notify_official_work_submitted,
 )
@@ -168,6 +171,18 @@ def create_official_work_request(request):
                 status=400
             )
 
+        # Only the leave administrator (ERP 546) may apply for anyone;
+        # everyone else for their own section, to their own section head.
+        maker, _, sign_in_refusal = viewer(request)
+        if sign_in_refusal:
+            return JsonResponse({"error": sign_in_refusal}, status=401)
+        refusal = applicant_refusal(maker, erp_id)
+        if refusal:
+            return JsonResponse({"error": refusal}, status=403)
+        refusal = approver_refusal(erp_id, data.get("head_erpid"))
+        if refusal:
+            return JsonResponse({"error": refusal}, status=400)
+
         # --------------------------------------------------
         # DATE PARSING
         # --------------------------------------------------
@@ -281,10 +296,15 @@ def handle_leave_request(request):
     leave_id = data.get("recordid")
     action = data.get("action")
 
-    if action == "approve":
-        OfficialWorkModel.objects.filter(pk=leave_id).update(status="approved")
-    elif action == "reject":
-        OfficialWorkModel.objects.filter(pk=leave_id).update(status="rejected")
+    # Only a pending request can be decided: a cancelled (or already decided)
+    # one must not be revived by a stale Approve button.
+    pending = OfficialWorkModel.objects.filter(pk=leave_id, status__iexact="pending")
+    if action in ("approve", "reject"):
+        if not pending.update(status="approved" if action == "approve" else "rejected"):
+            return JsonResponse(
+                {"error": "This request is no longer pending; it may have been cancelled."},
+                status=409,
+            )
 
     # Tell the applicant. Read back after the update so a bad id simply
     # produces no notification rather than an error.
@@ -296,3 +316,32 @@ def handle_leave_request(request):
             )
 
     return JsonResponse({"message": "Leave request updated successfully"})
+
+
+@csrf_exempt
+@require_POST
+def cancel_official_work(request):
+    """Withdraw a pending official work request before it is decided.
+
+    Open to the employee it is for and to the leave administrator (ERP 546),
+    who applies for employees without a login. Decided requests cannot be
+    cancelled here.
+    """
+    me, _, refusal = viewer(request)
+    if refusal:
+        return JsonResponse({"error": refusal}, status=401)
+    try:
+        data = json.loads(request.body.decode("utf-8") or "{}")
+    except (ValueError, UnicodeDecodeError):
+        return JsonResponse({"error": "The request was not readable."}, status=400)
+    record = OfficialWorkModel.objects.filter(pk=data.get("id")).first()
+    if record is None:
+        return JsonResponse({"error": "Official work request not found."}, status=404)
+    if int(record.erp_id or 0) != me and not is_leave_admin(me):
+        return JsonResponse({"error": "Only the employee can cancel this request."}, status=403)
+    # Conditional update so an approval landing at the same moment wins.
+    updated = OfficialWorkModel.objects.filter(pk=record.pk, status__iexact="pending").update(status="cancelled")
+    if not updated:
+        return JsonResponse({"error": "Only a pending request can be cancelled; this one has already been decided."}, status=409)
+    notify_official_work_cancelled(record, actor_erp_id=me)
+    return JsonResponse({"message": "Official work request cancelled.", "id": record.pk, "status": "cancelled"})

@@ -191,3 +191,33 @@ def notify_official_work_submitted(record):
         related_id=record.pk,
         actor_erp_id=record.erp_id,
     )
+
+
+def notify_leave_cancelled(leave, actor_erp_id=None):
+    """Tell the approver a pending leave was withdrawn before they decided it."""
+    detail = _describe(leave.leave_type, leave.start_date, leave.end_date)
+    return notify(
+        recipient_erp_id=leave.head_erpid,
+        category="leave",
+        event="cancelled",
+        title="A leave request was cancelled",
+        message=f"{employee_label(leave.erp_id)} cancelled {detail}; no action is needed.",
+        link=ROUTE_MY_LEAVES,
+        related_id=leave.pk,
+        actor_erp_id=actor_erp_id or leave.erp_id,
+    )
+
+
+def notify_official_work_cancelled(record, actor_erp_id=None):
+    """Tell the approver a pending official work request was withdrawn."""
+    detail = _describe(record.leave_type, record.start_date, record.end_date)
+    return notify(
+        recipient_erp_id=record.head_erpid,
+        category="official_work",
+        event="cancelled",
+        title="An official work request was cancelled",
+        message=f"{employee_label(record.erp_id)} cancelled {detail}; no action is needed.",
+        link=ROUTE_OFFICIAL_WORK,
+        related_id=record.pk,
+        actor_erp_id=actor_erp_id or record.erp_id,
+    )

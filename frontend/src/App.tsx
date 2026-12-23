@@ -49,6 +49,7 @@ import ShiftHistory from "./pages/Attendance/ShiftHistory";
 import RccShift from "./pages/Attendance/RccShift";
 import JamshoroShiftReport from "./pages/Attendance/JamshoroShiftReport";
 import NccAttendance from "./pages/Attendance/NccAttendance";
+import RccNorthAttendance from "./pages/Attendance/RccNorthAttendance";
 import AddEmployee from "./pages/UserManagement/AddEmployee";
 import RccUpdateAttendance from "./pages/Attendance/RccUpdateAttendance";
 import NccUpdateAttendance from "./pages/Attendance/NccUpdateAttendance";
@@ -129,6 +130,7 @@ export default function App() {
                 element={<JamshoroShiftReport />}
               />
               <Route path="/attendance/ncc-attendance" element={<NccAttendance />} />
+              <Route path="/attendance/rcc-north-attendance" element={<RccNorthAttendance />} />
               <Route path="/attendance/status" element={<PresentAbsent />} />
               <Route path="/attendance/team-level" element={<TeamLevel />} />
               <Route

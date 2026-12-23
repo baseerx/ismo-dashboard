@@ -27,6 +27,7 @@ const eventStyles: Record<string, { dot: string; label: string }> = {
   approved: { dot: "bg-success-500", label: "Approved" },
   rejected: { dot: "bg-error-500", label: "Rejected" },
   awaiting_approval: { dot: "bg-warning-500", label: "Needs approval" },
+  cancelled: { dot: "bg-gray-400", label: "Cancelled" },
 };
 
 /** "3 minutes ago" style, from a "YYYY-MM-DD HH:MM:SS" server timestamp. */

@@ -1,5 +1,5 @@
 from django.urls import path
-from . import absence, jamshoro_shifts, manual_entry, my_report, ncc_shifts, team_report
+from . import absence, jamshoro_shifts, manual_entry, my_report, ncc_shifts, rcc_north_shifts, team_report
 from .views import AttendanceView
 
 urlpatterns = [
@@ -33,6 +33,8 @@ urlpatterns = [
     path('jamshoro-shift-report/', jamshoro_shifts.jamshoro_shift_report),
     # NCC Attendance: NCC shift staff against the Revised Shift Schedule (ncc_shifts.py).
     path('ncc-attendance/', ncc_shifts.ncc_attendance_report),
+    # RCC (North) Shift Attendance: RCC(N) control room against its Shift Duty Roster.
+    path('rcc-north-attendance/', rcc_north_shifts.rcc_north_attendance_report),
     path('current_attendance/', AttendanceView.current_attendance),
     path('my-today/', AttendanceView.my_attendance_today),
     path('shift_add/', AttendanceView.shift_add),

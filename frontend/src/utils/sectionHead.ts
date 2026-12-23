@@ -208,3 +208,32 @@ export function sectionApproverChoices<T extends EmployeeLike>(
     ...sameSection.filter((e) => Number(e.erp_id) !== Number(departmentHead.erp_id)),
   ];
 }
+
+/**
+ * The leave administrator(s): Baseer Khan (ERP 546) applies leave and official
+ * work for any employee, e.g. those without a login. Mirrors
+ * backend/leaves/permissions.py, which enforces it.
+ */
+export const LEAVE_ADMIN_ERP_IDS = [546];
+
+export const isLeaveAdmin = (erpId: number | string | null | undefined): boolean =>
+  LEAVE_ADMIN_ERP_IDS.includes(Number(erpId));
+
+/**
+ * Who the signed-in user may apply for: every current employee for the leave
+ * administrator, otherwise current colleagues in their own section (themselves
+ * included). Sorted by name. The server refuses anyone else.
+ */
+export function applicantChoices<T extends EmployeeLike & { name?: string }>(
+  employees: T[],
+  viewerErpId: number | string | null | undefined
+): T[] {
+  const me = employees.find((e) => Number(e.erp_id) === Number(viewerErpId));
+  const allowed = employees.filter((e) => {
+    if (Number(e.erp_id) === Number(viewerErpId)) return true;
+    if (!isCurrent(e)) return false;
+    if (isLeaveAdmin(viewerErpId)) return true;
+    return !!me && Number(e.section_id) === Number(me.section_id);
+  });
+  return [...allowed].sort((a, b) => String(a.name ?? "").localeCompare(String(b.name ?? "")));
+}

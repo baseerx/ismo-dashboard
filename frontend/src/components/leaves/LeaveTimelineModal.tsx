@@ -12,7 +12,7 @@ import { Modal } from "../ui/modal";
 type Person = { erp_id: number; name: string; designation: string; grade: string; section: string };
 
 type Step = {
-  action: "applied" | "forwarded" | "edited" | "approved" | "rejected" | "pending";
+  action: "applied" | "forwarded" | "edited" | "approved" | "rejected" | "cancelled" | "pending";
   actor?: Person | null;
   from?: Person | null;
   to?: Person | null;
@@ -40,6 +40,7 @@ const TONE: Record<Step["action"], { dot: string; label: string }> = {
   edited: { dot: "bg-gray-400", label: "Edited" },
   approved: { dot: "bg-success-500", label: "Approved" },
   rejected: { dot: "bg-error-500", label: "Rejected" },
+  cancelled: { dot: "bg-gray-500", label: "Cancelled" },
   pending: { dot: "bg-warning-500 animate-pulse", label: "Pending" },
 };
 
@@ -83,6 +84,12 @@ function describe(step: Step) {
       return (
         <>
           {step.action === "approved" ? "Approved" : "Rejected"} by <Profile person={step.actor} />
+        </>
+      );
+    case "cancelled":
+      return (
+        <>
+          Cancelled before approval by <Profile person={step.actor} />
         </>
       );
     default:
@@ -149,7 +156,7 @@ export default function LeaveTimelineModal({ leaveId, onClose }: { leaveId: numb
               <div className="h-2 w-full overflow-hidden rounded-full bg-gray-100 dark:bg-gray-800">
                 <div
                   className={`h-full rounded-full ${
-                    data.leave.status === "rejected" ? "bg-error-500" : last?.action === "pending" ? "bg-warning-500" : "bg-success-500"
+                    data.leave.status === "rejected" ? "bg-error-500" : data.leave.status === "cancelled" ? "bg-gray-400" : last?.action === "pending" ? "bg-warning-500" : "bg-success-500"
                   }`}
                   style={{ width: `${progress}%` }}
                 />
