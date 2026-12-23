@@ -33,6 +33,11 @@ or rejected) is shown as "Leave Pending" instead, with the applied type. It
 is not counted as absent and, like leave, is left out of the attendance %.
 A pending short leave covers only some hours, so it does not count.
 
+System Operation only: shift employees (NCC and RCC(S) Jamshoro) are read
+against their shift roster instead of office hours (team_shifts.py): duties
+count as present / absent, rest days are left out of the attendance %, and
+they are left out of the team's average check-in / check-out / hours.
+
 Hours worked on a day = last check-out - first check-in, counted on days with
 both punches at least a minute apart and no full day of approved leave (the
 same days the average check-in / check-out are taken over).
@@ -53,6 +58,7 @@ from db import SessionLocal
 from jobs.permissions import _has_menu_right, identity_from_request
 
 from .absence import _one_per_employee_day
+from .team_shifts import SYSTEM_OPERATION, apply_shift_roster
 from .views import (
     SECTION_REPORT_MAX_DAYS,
     _average_seconds,
@@ -153,6 +159,9 @@ def summarise_employee(days):
         if seconds is None:
             continue
         worked.append(seconds)
+        if day.get("shift_day"):
+            # Shift times are not office hours: hours count, the averages don't.
+            continue
         # An approved short leave counts only its own hours as exempt.
         checkin, checkout = exempt_short_leave(
             day["checkin_time"], day["checkout_time"],
@@ -173,6 +182,7 @@ def summarise_employee(days):
         "official": kinds["official"],
         "holiday": kinds["holiday"],
         "weekend": kinds["weekend"],
+        "rest": kinds["rest"],
         "leave_breakdown": dict(leave_types),
         "pending_breakdown": dict(Counter(d["pending_leave"] for d in days if d["flag_type"] == "pending")),
         "short_leaves": sum(1 for d in days if d.get("short_leave")),
@@ -200,7 +210,8 @@ def _team_figures(employees, today_status):
     present = absent = official = pending = 0
     for employee in employees:
         for day in employee["days"]:
-            seconds = _worked_seconds(day)
+            # Shift employees are left out of the office-hours averages.
+            seconds = None if day.get("shift_day") else _worked_seconds(day)
             if seconds is None:
                 continue
             worked_total += seconds
@@ -219,13 +230,14 @@ def _team_figures(employees, today_status):
     today = Counter(today_status.values())
     return {
         "members": len(employees),
+        "shift_members": sum(1 for e in employees if e.get("shift")),
         "today": {
             "present": today["present"],
             "absent": today["absent"],
             "leave": today["leave"],
             "pending": today["pending"],
             "official": today["official"],
-            "off": today["holiday"] + today["weekend"],
+            "off": today["holiday"] + today["weekend"] + today["rest"],
             "late": sum(1 for e in employees if e["today"] and e["today"]["late_status"] == "Late"),
         },
         "present_days": present,
@@ -291,6 +303,7 @@ def build_team(day_records, today_records, profiles):
             "designation": first["designation"] or "-",
             "grade": first["grade"] or "-",
             "section": first["section"] or "-",
+            "shift": first.get("shift"),
             **profiles.get(erp_id, {"sub_section": "-", "location": "-", "position": "-", "gender": "-"}),
             **summarise_employee(days),
             "today": None if now is None else {
@@ -311,6 +324,7 @@ def build_team(day_records, today_records, profiles):
                 "flag_type": d["flag_type"],
                 "short_leave": d.get("short_leave"),
                 "pending_leave": d.get("pending_leave"),
+                "shift_day": bool(d.get("shift_day")),
                 "on_leave": d.get("on_leave"),
                 "short_leave_start": d.get("short_leave_start"),
                 "short_leave_end": d.get("short_leave_end"),
@@ -376,6 +390,10 @@ def team_level_report(request):
         days = section_day_records(session, {**params, "fromdate": fromdate, "todate": todate}, section_filter)
         today = date.today()
         today_days = section_day_records(session, {**params, "fromdate": today, "todate": today}, section_filter)
+        if (section_name or "").strip() == SYSTEM_OPERATION:
+            now = datetime.now()
+            apply_shift_roster(session, days, fromdate, todate, now)
+            apply_shift_roster(session, today_days, today, today, now)
         pending = pending_applications(session, section_id, min(fromdate, today), max(todate, today))
         mark_pending(days, pending)
         mark_pending(today_days, pending)

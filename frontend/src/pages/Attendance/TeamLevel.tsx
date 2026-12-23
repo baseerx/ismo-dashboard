@@ -47,6 +47,7 @@ type Employee = {
   designation: string;
   grade: string;
   section: string;
+  shift: string | null;
   sub_section: string;
   location: string;
   position: string;
@@ -58,6 +59,7 @@ type Employee = {
   official: number;
   holiday: number;
   weekend: number;
+  rest: number;
   leave_breakdown: Record<string, number>;
   pending_breakdown: Record<string, number>;
   short_leaves: number;
@@ -82,6 +84,7 @@ type Employee = {
 
 type Team = {
   members: number;
+  shift_members: number;
   today: { present: number; absent: number; leave: number; pending: number; official: number; off: number; late: number };
   present_days: number;
   absent_days: number;
@@ -229,6 +232,7 @@ export default function TeamLevel() {
           {row.original.name}
           <div className="text-xs font-normal text-gray-500 dark:text-gray-400">
             ERP {row.original.erp_id} · {row.original.grade}
+            {row.original.shift ? ` · ${row.original.shift}` : ""}
           </div>
         </button>
       ),
@@ -316,7 +320,7 @@ export default function TeamLevel() {
           title={report ? `${report.section} team, ${range}` : `Team attendance, ${range}`}
           desc={
             report
-              ? `${report.scope === "whole section" ? "Whole section" : `Grades ${report.scope}, plus the section's internees`}. Averages and hours are taken over days with both a check-in and a check-out and no full day of leave. Attendance % = (present + official work) / (present + official work + absent). Leave Pending = an absent day covered by a leave or official-work application not yet approved; it is not counted as absent.`
+              ? `${report.scope === "whole section" ? "Whole section" : `Grades ${report.scope}, plus the section's internees`}. Averages and hours are taken over days with both a check-in and a check-out and no full day of leave. Attendance % = (present + official work) / (present + official work + absent). Leave Pending = an absent day covered by a leave or official-work application not yet approved; it is not counted as absent.${report.team.shift_members ? ` ${report.team.shift_members} shift employees (NCC / Jamshoro) are counted against their shift roster: duties as present or absent, rest days not counted, and left out of the team's average check-in, check-out and hours.` : ""}`
               : undefined
           }
         >
@@ -373,6 +377,7 @@ export default function TeamLevel() {
                   <div className="text-lg font-bold text-gray-800 dark:text-white/90">{person.name}</div>
                   <div className="text-sm text-gray-500 dark:text-gray-400">
                     {person.designation} · {person.grade} · ERP {person.erp_id}
+                    {person.shift ? ` · ${person.shift} (counted against the shift roster)` : ""}
                   </div>
                 </div>
                 <div className="flex items-center gap-3">
@@ -456,13 +461,13 @@ export default function TeamLevel() {
               printable
               pageSize={25}
               getExportHeaders={() => [
-                "ERP ID", "Name", "Designation", "Grade", "Section", "Sub-section", "Location", "Today",
+                "ERP ID", "Name", "Designation", "Grade", "Section", "Shift", "Sub-section", "Location", "Today",
                 "Present", "Absent", "Leave", "Leave Pending", "Official Work", "Late In", "Early Out", "Check-ins", "Check-outs",
                 "Avg Check-in", "Avg Check-out", "Total Hours", "Avg Hours / Day", "Attendance %",
               ]}
               getExportRows={(rows) =>
                 rows.map((e) => [
-                  e.erp_id, e.name, e.designation, e.grade, e.section, e.sub_section, e.location, todayLabel(e.today),
+                  e.erp_id, e.name, e.designation, e.grade, e.section, e.shift ?? "-", e.sub_section, e.location, todayLabel(e.today),
                   e.present, e.absent, e.leave, e.pending, e.official, e.late_in, e.early_out, e.checkin_count, e.checkout_count,
                   hhmm(e.avg_checkin), hhmm(e.avg_checkout), e.total_hours, e.avg_hours, percentText(e.attendance_percentage),
                 ])
