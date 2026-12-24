@@ -5,13 +5,16 @@ Both are built on section_day_records (views.py), the same day rules as the
 Section and Section Monthly reports, so every employee-day lands in exactly one
 category, in this order of precedence:
 
-    present > approved leave > approved official work > public holiday
-    > weekend > not yet reached > absent
+    present > approved leave > approved official work > leave pending
+    > public holiday > weekend > not yet reached > absent
 
-"Absent" therefore means a working day with no punch at all and no approved
-leave or official work: an unexplained absence.
+"Leave Pending" is a day with no punch covered by a leave or official-work
+application not yet approved (leave_cover.py). "Absent" therefore means a
+working day with no punch and no approved or pending application: an
+unexplained absence.
 
-Attendance % = (present + official work) / (employees - on leave), over
+Attendance % = (present + official work) / (employees - on leave - leave
+pending), over
 working days only. People on approved leave were not expected in, and official
 work is work. Weekends and public holidays have no percentage.
 """
@@ -82,7 +85,9 @@ def _calendar(session, fromdate, todate):
     return days
 
 
-_PRECEDENCE = {"present": 0, "leave": 1, "official": 2, "holiday": 3, "weekend": 4, "future": 5, "absent": 6}
+# "pending": no punch, but a leave / official-work application awaits approval.
+_PRECEDENCE = {"present": 0, "leave": 1, "official": 2, "pending": 3, "holiday": 4, "weekend": 5,
+               "future": 6, "absent": 7}
 
 
 def _one_per_employee_day(days):
@@ -152,6 +157,7 @@ def detailed_absent_report(request):
             "total_present": 0,
             "total_leave": 0,
             "total_official_work": 0,
+            "total_pending": 0,
             "total_absent": 0,
         })
         row["total_employees"] += 1
@@ -162,19 +168,23 @@ def detailed_absent_report(request):
             row["total_leave"] += 1
         elif kind == "official":
             row["total_official_work"] += 1
+        elif kind == "pending":
+            row["total_pending"] += 1
         elif kind == "absent":
             row["total_absent"] += 1
 
     records = []
     for row in groups.values():
         working = row["day_type"] == "working"
-        expected = row["total_employees"] - row["total_leave"]
+        # Leave Pending is not absent; like leave it is left out of the base.
+        expected = row["total_employees"] - row["total_leave"] - row["total_pending"]
         attended = row["total_present"] + row["total_official_work"]
         row["expected"] = expected if working else None
         row["attendance_percentage"] = _percent(attended, expected) if working else None
         row["status"] = (
             f"Present: {row['total_present']}, Leave: {row['total_leave']}, "
-            f"Official Work: {row['total_official_work']}, Absent: {row['total_absent']}"
+            f"Official Work: {row['total_official_work']}, Leave Pending: {row['total_pending']}, "
+            f"Absent: {row['total_absent']}"
         )
         records.append(row)
     records.sort(key=lambda r: (r["date"], r["section"]))
@@ -282,6 +292,7 @@ def frequent_absentees(request):
             "present_days": 0,
             "leave_days": 0,
             "official_days": 0,
+            "pending_days": 0,
             "absent_days": 0,
             "missing_checkin": 0,
             "missing_checkout": 0,
@@ -315,6 +326,8 @@ def frequent_absentees(request):
             person["leave_days"] += 1
         elif kind == "official":
             person["official_days"] += 1
+        elif kind == "pending":
+            person["pending_days"] += 1
         elif kind == "absent":
             person["absent_days"] += 1
             person["absent_dates"].append(day["date"])
@@ -332,7 +345,7 @@ def frequent_absentees(request):
         if biometric != "all" and person["biometric_registered"] != (biometric == "registered"):
             continue
         kinds = person.pop("kinds")
-        expected = person["working_days"] - person["leave_days"]
+        expected = person["working_days"] - person["leave_days"] - person["pending_days"]
         attended = person["present_days"] + person["official_days"]
         person["longest_absent_streak"] = _longest_streak(kinds)
         person["absence_percentage"] = _percent(person["absent_days"], expected) or 0.0

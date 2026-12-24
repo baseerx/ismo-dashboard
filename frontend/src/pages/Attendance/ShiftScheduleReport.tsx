@@ -102,6 +102,8 @@ const TONES: Record<string, string> = {
   present: "bg-success-50 text-success-600 dark:bg-success-500/15 dark:text-success-500",
   extra: "bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400",
   leave: "bg-warning-50 text-warning-600 dark:bg-warning-500/15 dark:text-warning-500",
+  // Leave / official work applied, awaiting approval: not absent.
+  pending: "bg-orange-50 text-orange-600 dark:bg-orange-500/15 dark:text-orange-400",
   official: "bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400",
   absent: "bg-error-50 text-error-600 dark:bg-error-500/15 dark:text-error-500",
   future: "bg-gray-100 text-gray-600 dark:bg-white/5 dark:text-gray-400",

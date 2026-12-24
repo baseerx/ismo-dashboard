@@ -16,6 +16,7 @@ from leaves.models import LeaveModel
 from leaves.views import as_time, short_leave_hours
 from holidays.models import Holiday
 from .rules import check_in_deadline as check_in_deadline_for, CHECK_OUT_DEADLINE
+from .leave_cover import cover_map, day_cover, mark_pending_days, pending_label
 
 load_dotenv()  # Load environment variables from .env file
 
@@ -241,6 +242,7 @@ def section_day_records(session, params, section_filter):
 
         # Day status precedence:
         # present > leave > official work > holiday > weekend > future (not reached) > absent
+        # (an absent day with a pending application becomes "pending" below)
         the_date = row.the_date.date() if isinstance(row.the_date, datetime) else row.the_date
         weekday = the_date.weekday() if the_date else None
         if checkin is not None or checkout is not None:
@@ -290,7 +292,9 @@ def section_day_records(session, params, section_filter):
             "short_leave_hours": short_leave_hours(row.short_leave_start, row.short_leave_end),
         })
 
-    return records
+    # An Absent day covered by a still-pending leave or official-work
+    # application is "Leave Pending (<type>)", not Absent (leave_cover.py).
+    return mark_pending_days(session, records)
 
 
 def _average_seconds(stamps):
@@ -514,28 +518,12 @@ class AttendanceView:
                 else:
 
                     # Check Leave
-                    leave_result = session.execute(text("""
-                        SELECT leave_type
-                        FROM leaves
-                        WHERE erp_id = :erp_id
-                        AND CAST(start_date AS DATE) <= CAST(:att_date AS DATE)
-                        AND CAST(end_date AS DATE) >= CAST(:att_date AS DATE)
-                    """), {
-                        "erp_id": row.erp_id,
-                        "att_date": today
-                    }).first()
+                    # Approved or pending leave / official work; rejected and cancelled
+                    # ones do not count (leave_cover.py).
+                    leave_result = day_cover(session, row.erp_id, today)
 
                     # Check Official Work
-                    official_work = session.execute(text("""
-                        SELECT leave_type
-                        FROM official_work_leaves
-                        WHERE erp_id = :erp_id
-                        AND CAST(start_date AS DATE) <= CAST(:att_date AS DATE)
-                        AND CAST(end_date AS DATE) >= CAST(:att_date AS DATE)
-                    """), {
-                        "erp_id": row.erp_id,
-                        "att_date": today
-                    }).first()
+                    official_work = None  # covered by day_cover above
 
                     if leave_result:
                         flag = leave_result.leave_type
@@ -638,18 +626,10 @@ class AttendanceView:
             for row in result:
                 # Integrate leave and holiday check for each employee for today
                 flag = 'Absent'
-                leave_result = session.execute(text("""
-                        SELECT leave_type FROM leaves
-                        WHERE erp_id = :erp_id
-                        AND CAST(start_date AS DATE) <= CAST(:att_date AS DATE)
-                        AND CAST(end_date AS DATE) >= CAST(:att_date AS DATE)
-                    """), {"erp_id": row.erp_id, "att_date": today}).first()
-                official_work = session.execute(text("""
-                                        SELECT leave_type FROM official_work_leaves
-                                        WHERE erp_id = :erp_id
-                                        AND CAST(start_date AS DATE) <= CAST(:att_date AS DATE)
-                                        AND CAST(end_date AS DATE) >= CAST(:att_date AS DATE)
-                                    """), {"erp_id": row.erp_id, "att_date": today}).first()
+                # Approved or pending leave / official work; rejected and cancelled
+                # ones do not count (leave_cover.py).
+                leave_result = day_cover(session, row.erp_id, today)
+                official_work = None  # covered by day_cover above
                 if row.checkin_time is not None or row.checkout_time is not None:
                     flag = 'Present'
                 else:
@@ -763,19 +743,11 @@ class AttendanceView:
                 else:
                     late_status = '-'
                     
-                leave_result = session.execute(text("""
-                        SELECT leave_type FROM leaves
-                        WHERE erp_id = :erp_id
-                        AND CAST(start_date AS DATE) <= CAST(:att_date AS DATE)
-                        AND CAST(end_date AS DATE) >= CAST(:att_date AS DATE)
-                    """), {"erp_id": row.erp_id, "att_date": row.the_date}).first()
+                # Approved or pending leave / official work; rejected and cancelled
+                # ones do not count (leave_cover.py).
+                leave_result = day_cover(session, row.erp_id, row.the_date)
                 
-                official_work = session.execute(text("""
-                                        SELECT leave_type FROM official_work_leaves
-                                        WHERE erp_id = :erp_id
-                                        AND CAST(start_date AS DATE) <= CAST(:att_date AS DATE)
-                                        AND CAST(end_date AS DATE) >= CAST(:att_date AS DATE)
-                                    """), {"erp_id": row.erp_id, "att_date": row.the_date}).first()
+                official_work = None  # covered by day_cover above
 
                 if row.uid is not None:
                        flag = 'Present'
@@ -893,18 +865,10 @@ class AttendanceView:
                         late_status = 'On time'
                 else:
                     late_status = '-'
-                leave_result = session.execute(text("""
-                        SELECT leave_type FROM leaves
-                        WHERE erp_id = :erp_id
-                        AND CAST(start_date AS DATE) <= CAST(:att_date AS DATE)
-                        AND CAST(end_date AS DATE) >= CAST(:att_date AS DATE)
-                    """), {"erp_id": row.erp_id, "att_date": row.the_date}).first()
-                official_work = session.execute(text("""
-                                        SELECT leave_type FROM official_work_leaves
-                                        WHERE erp_id = :erp_id
-                                        AND CAST(start_date AS DATE) <= CAST(:att_date AS DATE)
-                                        AND CAST(end_date AS DATE) >= CAST(:att_date AS DATE)
-                                    """), {"erp_id": row.erp_id, "att_date": row.the_date}).first()
+                # Approved or pending leave / official work; rejected and cancelled
+                # ones do not count (leave_cover.py).
+                leave_result = day_cover(session, row.erp_id, row.the_date)
+                official_work = None  # covered by day_cover above
 
                 if row.uid is not None:
                     flag = 'Present'
@@ -1014,27 +978,11 @@ class AttendanceView:
 
                 flag = "Absent"
 
-                leave_result = session.execute(text("""
-                    SELECT leave_type
-                    FROM leaves
-                    WHERE erp_id = :erp_id
-                    AND CAST(start_date AS DATE) <= CAST(:att_date AS DATE)
-                    AND CAST(end_date AS DATE) >= CAST(:att_date AS DATE)
-                """), {
-                    "erp_id": row.erp_id,
-                    "att_date": row.the_date
-                }).first()
+                # Approved or pending leave / official work; rejected and cancelled
+                # ones do not count (leave_cover.py).
+                leave_result = day_cover(session, row.erp_id, row.the_date)
 
-                official_work = session.execute(text("""
-                    SELECT leave_type
-                    FROM official_work_leaves
-                    WHERE erp_id = :erp_id
-                    AND CAST(start_date AS DATE) <= CAST(:att_date AS DATE)
-                    AND CAST(end_date AS DATE) >= CAST(:att_date AS DATE)
-                """), {
-                    "erp_id": row.erp_id,
-                    "att_date": row.the_date
-                }).first()
+                official_work = None  # covered by day_cover above
 
                 if row.checkin_time is not None:
                     flag = "Present"
@@ -1145,6 +1093,11 @@ class AttendanceView:
                         WHERE l.erp_id=e.erp_id
                         AND CAST(l.start_date AS DATE)<=dr.the_date
                         AND CAST(l.end_date AS DATE)>=dr.the_date
+                        -- approved, or pending (not a short leave); rejected and
+                        -- cancelled applications leave the day absent
+                        AND (LOWER(l.status) = 'approved'
+                             OR (LOWER(l.status) = 'pending'
+                                 AND LOWER(LTRIM(RTRIM(ISNULL(l.leave_type, '')))) <> 'short leave'))
                     )
 
                     AND NOT EXISTS
@@ -1154,6 +1107,7 @@ class AttendanceView:
                         WHERE ow.erp_id=e.erp_id
                         AND CAST(ow.start_date AS DATE)<=dr.the_date
                         AND CAST(ow.end_date AS DATE)>=dr.the_date
+                        AND LOWER(ow.status) IN ('approved', 'pending')
                     )
 
                     AND NOT EXISTS
@@ -1242,18 +1196,10 @@ class AttendanceView:
             for row in rows:
                 flag = 'Absent'
                 att_date = row.timestamp if row.timestamp else None
-                leave_result = session.execute(text("""
-                        SELECT leave_type FROM leaves
-                        WHERE erp_id = :erp_id
-                        AND CAST(start_date AS DATE) <= CAST(:att_date AS DATE)
-                        AND CAST(end_date AS DATE) >= CAST(:att_date AS DATE)
-                    """), {"erp_id": row.erp_id, "att_date": att_date}).first()
-                official_work = session.execute(text("""
-                                        SELECT leave_type FROM official_work_leaves
-                                        WHERE erp_id = :erp_id
-                                        AND CAST(start_date AS DATE) <= CAST(:att_date AS DATE)
-                                        AND CAST(end_date AS DATE) >= CAST(:att_date AS DATE)
-                                    """), {"erp_id": row.erp_id, "att_date": att_date}).first()
+                # Approved or pending leave / official work; rejected and cancelled
+                # ones do not count (leave_cover.py).
+                leave_result = day_cover(session, row.erp_id, att_date)
+                official_work = None  # covered by day_cover above
 
                 if att_date is not None:
                     flag = 'Present'
@@ -1505,6 +1451,26 @@ class AttendanceView:
                     AND ow.start_date <= :todate
                 ),
 
+                -- Still-pending leave (not a short leave) or official work:
+                -- "Leave Pending", neither absent nor approved leave.
+                pending_dates AS
+                (
+                    SELECT DISTINCT p.erp_id, dr.the_date
+                    FROM (
+                        SELECT erp_id, start_date, end_date FROM leaves
+                        WHERE LOWER(status) = 'pending'
+                          AND LOWER(LTRIM(RTRIM(ISNULL(leave_type, '')))) <> 'short leave'
+                          AND end_date >= :fromdate AND start_date <= :todate
+                        UNION ALL
+                        SELECT erp_id, start_date, end_date FROM official_work_leaves
+                        WHERE LOWER(status) = 'pending'
+                          AND end_date >= :fromdate AND start_date <= :todate
+                    ) p
+                    JOIN date_range dr
+                        ON dr.the_date BETWEEN CAST(p.start_date AS DATE)
+                                           AND CAST(p.end_date AS DATE)
+                ),
+
                 holiday_dates AS
                 (
                     SELECT DISTINCT
@@ -1543,6 +1509,16 @@ class AttendanceView:
 
                     SUM(
                         CASE
+                            WHEN a.user_id IS NOT NULL THEN 0
+                            WHEN l.erp_id IS NOT NULL THEN 0
+                            WHEN ow.erp_id IS NOT NULL THEN 0
+                            WHEN pd.erp_id IS NOT NULL THEN 1
+                            ELSE 0
+                        END
+                    ) AS pending_leaves,
+
+                    SUM(
+                        CASE
                             -- Present
                             WHEN a.user_id IS NOT NULL
                             THEN 0
@@ -1553,6 +1529,10 @@ class AttendanceView:
 
                             -- Official work
                             WHEN ow.erp_id IS NOT NULL
+                            THEN 0
+
+                            -- Leave / official work applied, awaiting approval
+                            WHEN pd.erp_id IS NOT NULL
                             THEN 0
 
                             -- Public holiday
@@ -1590,6 +1570,10 @@ class AttendanceView:
                 LEFT JOIN official_dates ow
                     ON ow.erp_id = ed.erp_id
                 AND ow.the_date = dr.the_date
+
+                LEFT JOIN pending_dates pd
+                    ON pd.erp_id = ed.erp_id
+                AND pd.the_date = dr.the_date
 
                 LEFT JOIN holiday_dates h
                     ON h.holiday_date = dr.the_date
@@ -1631,6 +1615,8 @@ class AttendanceView:
                     "total_present": row.total_present,
                     "total_absent": row.total_absent,
                     "approved_leaves": row.approved_leaves,
+                    # Applied, not yet approved: not counted as absent.
+                    "pending_leaves": row.pending_leaves,
                 })
 
             return JsonResponse(records, safe=False)
@@ -1789,6 +1775,8 @@ class AttendanceView:
             """)
 
             rows = session.execute(query, params).fetchall()
+            # Absent days with a still-pending application (leave_cover.py).
+            pending_cover = cover_map(session, fromdate, todate, [erp_id], statuses=("pending",))
 
             check_out_deadline = CHECK_OUT_DEADLINE
             today = datetime.now().date()
@@ -1837,6 +1825,9 @@ class AttendanceView:
                     status, status_type = "-", "future"
                 else:
                     status, status_type = "Absent", "absent"
+                    pending = pending_cover.get((int(erp_id), the_date))
+                    if pending:
+                        status, status_type = pending[0], "pending"
 
                 days.append({
                     "date": the_date.strftime("%Y-%m-%d") if the_date else None,
@@ -2077,8 +2068,11 @@ class AttendanceView:
                         g.name DESC
                 """)
             result = session.execute(
-                query, {"section": section, "date": date})
+                query, {"section": section, "date": date}).fetchall()
+            # No punch but an approved / pending application: say which, not Absent.
+            covers = cover_map(session, date, date, [r.erp_id for r in result if r.uid is None]) if date else {}
             for row in result:
+                cover = covers.get((row.erp_id, datetime.strptime(str(date)[:10], "%Y-%m-%d").date())) if date else None
 
                 records.append({
                     'id': row.id,
@@ -2089,7 +2083,7 @@ class AttendanceView:
                     'section': row.section,
                     'timestamp': '-' if row.timestamp is None else row.timestamp,
                  
-                    'flag': 'Present' if row.uid is not None else 'Absent',
+                    'flag': 'Present' if row.uid is not None else (cover[0] if cover else 'Absent'),
                     
                 })
             return JsonResponse(records, safe=False)
@@ -2176,14 +2170,11 @@ GROUP BY Shift_Name;
         session = SessionLocal()
         try:
             # Bulk fetch leaves and holidays
-            leaves = {row.erp_id: row.leave_type for row in session.execute(
-                text("SELECT erp_id, leave_type FROM leaves WHERE CAST(start_date AS DATE) <= :att_date AND CAST(end_date AS DATE) >= :att_date"),
-                {"att_date": date_obj}
-            ).fetchall()}
-            official_leaves = {row.erp_id: row.leave_type for row in session.execute(
-                text("SELECT erp_id, leave_type FROM official_work_leaves WHERE CAST(start_date AS DATE) <= :att_date AND CAST(end_date AS DATE) >= :att_date"),
-                {"att_date": date_obj}
-            ).fetchall()}
+            # Approved or pending leave / official work (leave_cover.py);
+            # rejected and cancelled applications do not excuse the day.
+            covers = cover_map(session, date_obj, date_obj)
+            leaves = {erp: label for (erp, _day), (label, _kind) in covers.items()}
+            official_leaves = {}
             holiday = session.execute(
                 text("SELECT name FROM public_holidays WHERE CAST(date AS DATE) = :att_date"),
                 {"att_date": date_obj}
@@ -2367,14 +2358,10 @@ GROUP BY Shift_Name;
         session = SessionLocal()
         try:
             # Bulk fetch leaves and holidays
-            leaves = {row.erp_id: row.leave_type for row in session.execute(
-                text("SELECT erp_id, leave_type FROM leaves WHERE CAST(start_date AS DATE) <= :todate AND CAST(end_date AS DATE) >= :fromdate"),
-                {"fromdate": from_date_obj, "todate": to_date_obj}
-            ).fetchall()}
-            official_leaves = {row.erp_id: row.leave_type for row in session.execute(
-                text("SELECT erp_id, leave_type FROM official_work_leaves WHERE CAST(start_date AS DATE) <= :todate AND CAST(end_date AS DATE) >= :fromdate"),
-                {"fromdate": from_date_obj, "todate": to_date_obj}
-            ).fetchall()}
+            # Approved or pending leave / official work per employee AND day
+            # (leave_cover.py). Keyed by employee only, one leave used to mark
+            # every day of the range.
+            covers = cover_map(session, from_date_obj, to_date_obj)
             holidays = {row.date: row.name for row in session.execute(
                 text("SELECT CAST(date AS DATE) AS date, name FROM public_holidays WHERE CAST(date AS DATE) BETWEEN :fromdate AND :todate"),
                 {"fromdate": from_date_obj, "todate": to_date_obj}
@@ -2474,8 +2461,7 @@ GROUP BY Shift_Name;
                     'lateintime': get_late_status(row, row.user_name),
                     'flag': (
                         'Present' if row.checkin_time or row.checkout_time
-                        else leaves.get(row.erp_id) or
-                        official_leaves.get(row.erp_id) or
+                        else (covers.get((row.erp_id, row.attendance_date)) or (None,))[0] or
                         holidays.get(row.attendance_date,
                                     'Absent') if row.attendance_date else 'Absent'
                     )
@@ -2647,6 +2633,10 @@ GROUP BY Shift_Name;
                     flag, flag_type = "Weekend", "weekend"
                 else:
                     flag, flag_type = "Absent", "absent"
+                    pending = cover_map(session, today, today, [employee.erp_id],
+                                        statuses=("pending",)).get((employee.erp_id, today))
+                    if pending:
+                        flag, flag_type = pending[0], "pending"
 
             return JsonResponse({
                 "erp_id": employee.erp_id,

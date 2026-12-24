@@ -123,6 +123,8 @@ def _from_duty(record, duty):
         }.get(kind, duty["status"]),
         "flag_type": "present" if kind == "extra" else kind,
         "on_leave": kind == "leave",
+        # "Leave Pending (Casual Leave)" -> "Casual Leave", as mark_pending sets it.
+        **({"pending_leave": duty["status"][len("Leave Pending ("):-1]} if kind == "pending" else {}),
         "short_leave": None,
         "short_leave_start": None,
         "short_leave_end": None,

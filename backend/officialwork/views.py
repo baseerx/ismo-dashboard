@@ -13,6 +13,7 @@ from holidays.models import Holiday
 # The 1 July -> 30 June rule lives with the leave views, which own the
 # financial-year concept in this project. Imported rather than copied so the
 # two tables can never disagree on the year they are showing.
+from leaves.day_rules import off_day_refusal
 from leaves.permissions import applicant_refusal, is_leave_admin
 from leaves.views import approver_refusal, current_financial_year
 from leaves.workflow import viewer
@@ -202,34 +203,20 @@ def create_official_work_request(request):
             )
 
         # --------------------------------------------------
-        # WEEKEND / PUBLIC HOLIDAY CHECK
-        # Weekends are allowed when "sandwiched" inside a request
-        # (i.e. at least one working day is actually being taken off).
-        # A request made up of only weekend day(s) is rejected.
+        # WEEKEND / PUBLIC HOLIDAY CHECK (leaves/day_rules.py)
+        # Weekends and public holidays sandwiched inside the period are fine
+        # (e.g. a training 7 Dec - 15 Jan across 25 Dec). Only weekend /
+        # holiday day(s) on their own are refused, except for shift
+        # employees, who work weekends and holidays on their roster.
         # --------------------------------------------------
         holiday_dates = set(
             Holiday.objects.filter(
                 date__gte=start_date, date__lte=end_date
             ).values_list("date", flat=True)
         )
-
-        has_working_day = False
-        day_cursor = start_date
-        while day_cursor <= end_date:
-            if day_cursor in holiday_dates:
-                return JsonResponse(
-                    {"error": f"Official Work cannot be applied on a public holiday ({day_cursor})"},
-                    status=400
-                )
-            if day_cursor.weekday() not in (5, 6):  # not Saturday/Sunday
-                has_working_day = True
-            day_cursor += timedelta(days=1)
-
-        if not has_working_day:
-            return JsonResponse(
-                {"error": "Official Work cannot be applied only for weekend day(s)"},
-                status=400
-            )
+        refusal = off_day_refusal(erp_id, start_date, end_date, holiday_dates, "Official Work")
+        if refusal:
+            return JsonResponse({"error": refusal}, status=400)
 
         # --------------------------------------------------
         # DUPLICATE / CONFLICTING OFFICIAL WORK CHECK (SAME DATES)

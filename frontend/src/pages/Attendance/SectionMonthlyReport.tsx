@@ -318,6 +318,8 @@ export default function SectionMonthlyReport() {
   const statusColor = (t: string) =>
     t === "leave"
       ? "text-warning-600 dark:text-warning-500"
+      : t === "pending" // applied, not yet approved: not absent
+      ? "text-orange-600 dark:text-orange-400"
       : t === "official"
       ? "text-blue-light-500"
       : t === "holiday"

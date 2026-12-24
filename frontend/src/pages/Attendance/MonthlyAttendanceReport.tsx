@@ -25,6 +25,8 @@ type MonthlyRow = {
   total_present: number;
   total_absent: number;
   approved_leaves: number;
+  /** Days covered by a leave / official work application not yet approved. */
+  pending_leaves: number;
 };
 
 type ShiftInfo = { shifts: string[]; types: string[] };
@@ -172,6 +174,7 @@ export default function MonthlyAttendanceReport() {
         total_present: Number(item.total_present) || 0,
         total_absent: Number(item.total_absent) || 0,
         approved_leaves: Number(item.approved_leaves) || 0,
+        pending_leaves: Number(item.pending_leaves) || 0,
       }));
 
       setShiftMap(await rosterPromise);
@@ -317,6 +320,16 @@ export default function MonthlyAttendanceReport() {
           "bg-warning-50 text-warning-600 hover:bg-warning-100 dark:bg-warning-500/15 dark:text-warning-500 dark:hover:bg-warning-500/25"
         ),
     },
+    {
+      // Applied, awaiting approval: not counted as absent.
+      accessorKey: "pending_leaves",
+      header: "Leave Pending",
+      cell: ({ getValue }) => (
+        <span className="inline-flex min-w-10 items-center justify-center rounded-full bg-orange-50 px-3 py-1 font-semibold text-orange-600 dark:bg-orange-500/15 dark:text-orange-400">
+          {getValue<number>()}
+        </span>
+      ),
+    },
   ];
 
   return (
@@ -395,6 +408,7 @@ export default function MonthlyAttendanceReport() {
                   "Total Presents",
                   "Total Absents",
                   "Approved Leaves",
+                  "Leave Pending",
                 ]}
                 getExportRows={(data) =>
                   data.map((row) => [
@@ -407,6 +421,7 @@ export default function MonthlyAttendanceReport() {
                     row.total_present,
                     row.total_absent,
                     row.approved_leaves,
+                    row.pending_leaves,
                   ])
                 }
               />

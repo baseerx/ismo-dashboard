@@ -72,10 +72,12 @@ type Row = {
   countedNote: string;
 };
 
-const badge = (tone: "good" | "warn" | "muted") =>
+const badge = (tone: "good" | "warn" | "pending" | "muted") =>
   `inline-flex items-center px-3 py-0.5 justify-center rounded-full font-semibold text-theme-xs ${
     tone === "good"
       ? "bg-success-50 text-success-600 dark:bg-success-500/15 dark:text-success-500"
+      : tone === "pending"
+        ? "bg-orange-50 text-orange-600 dark:bg-orange-500/15 dark:text-orange-400"
       : tone === "warn"
         ? "bg-warning-50 text-warning-600 dark:bg-warning-500/15 dark:text-warning-500"
         : "bg-gray-100 text-gray-600 dark:bg-white/5 dark:text-gray-400"
@@ -103,6 +105,7 @@ const exclusionReason = (day: DayRecord) => {
       : "";
   }
   if (day.flag_type === "leave" && !day.short_leave) return "Leave day";
+  if (day.flag_type === "pending") return "Leave applied, awaiting approval";
   if (day.checkin_time === "-" && day.checkout_time === "-") return "No attendance";
   if (day.checkin_time === "-") return "Missing check-in";
   if (day.checkout_time === "-") return "Missing check-out";
@@ -206,6 +209,8 @@ export default function MyDetailedReport() {
     return {
       present: of("present"),
       absent: of("absent"),
+      // Leave / official work applied, awaiting approval: not absent.
+      pending: of("pending"),
       leave: of("leave") + of("official") + of("holiday"),
       late: days.filter((d) => d.late_status === "Late").length,
       early: days.filter((d) => d.early_status === "Early").length,
@@ -224,7 +229,8 @@ export default function MyDetailedReport() {
       header: "Status",
       cell: ({ row }) => {
         const { status, statusType } = row.original;
-        const tone = statusType === "present" ? "good" : statusType === "absent" ? "warn" : "muted";
+        const tone =
+          statusType === "present" ? "good" : statusType === "absent" ? "warn" : statusType === "pending" ? "pending" : "muted";
         return <span className={badge(tone)}>{status}</span>;
       },
     },
@@ -273,6 +279,7 @@ export default function MyDetailedReport() {
   const countTiles = [
     { label: "Present", value: counts.present },
     { label: "Absent", value: counts.absent },
+    { label: "Leave Pending", value: counts.pending },
     { label: "Leave / Official / Holiday", value: counts.leave },
     { label: "Late In", value: counts.late },
     { label: "Early Out", value: counts.early },
@@ -362,7 +369,7 @@ export default function MyDetailedReport() {
                 hours are exempted: first-half leave moves the check-in earlier, second-half
                 leave moves the check-out later.
               </p>
-              <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-5">
+              <div className="mb-4 grid grid-cols-2 gap-3 sm:grid-cols-3 lg:grid-cols-6">
                 {countTiles.map((tile) => (
                   <div
                     key={tile.label}

@@ -27,6 +27,8 @@ type AttendanceRow = {
   total_present: number;
   total_leave: number;
   total_official_work: number;
+  /** No punch, leave / official work applied and awaiting approval. */
+  total_pending: number;
   total_absent: number;
   // null on weekends, public holidays and days not yet reached.
   attendance_percentage: number | null;
@@ -83,6 +85,7 @@ const TONES = {
   present: "bg-success-50 text-success-600 dark:bg-success-500/15 dark:text-success-500",
   leave: "bg-warning-50 text-warning-600 dark:bg-warning-500/15 dark:text-warning-500",
   official: "bg-blue-50 text-blue-600 dark:bg-blue-500/15 dark:text-blue-400",
+  pending: "bg-orange-50 text-orange-600 dark:bg-orange-500/15 dark:text-orange-400",
   absent: "bg-error-50 text-error-600 dark:bg-error-500/15 dark:text-error-500",
 };
 
@@ -118,6 +121,7 @@ export default function DetailedAbsentReport() {
         total_present: Number(item.total_present),
         total_leave: Number(item.total_leave),
         total_official_work: Number(item.total_official_work),
+        total_pending: Number(item.total_pending) || 0,
         total_absent: Number(item.total_absent),
         attendance_percentage:
           item.attendance_percentage == null ? null : Number(item.attendance_percentage),
@@ -211,6 +215,11 @@ export default function DetailedAbsentReport() {
       cell: ({ getValue }) => pill(TONES.official, getValue<number>()),
     },
     {
+      accessorKey: "total_pending",
+      header: "Leave Pending",
+      cell: ({ getValue }) => pill(TONES.pending, getValue<number>()),
+    },
+    {
       accessorKey: "total_absent",
       header: "Absent",
       cell: ({ getValue }) => pill(TONES.absent, getValue<number>()),
@@ -228,7 +237,7 @@ export default function DetailedAbsentReport() {
       // printed cell on a single line.
       meta: { getTdClassName: () => "print-nowrap" },
       cell: ({ row }) => {
-        const { total_present, total_leave, total_official_work, total_absent } = row.original;
+        const { total_present, total_leave, total_official_work, total_pending, total_absent } = row.original;
         return (
           <div className="flex flex-wrap gap-2">
             <span className={`inline-flex items-center px-3 py-1 rounded-full font-semibold ${TONES.present}`}>
@@ -240,6 +249,11 @@ export default function DetailedAbsentReport() {
             <span className={`inline-flex items-center px-3 py-1 rounded-full font-semibold ${TONES.official}`}>
               Official Work : {total_official_work}
             </span>
+            {total_pending > 0 && (
+              <span className={`inline-flex items-center px-3 py-1 rounded-full font-semibold ${TONES.pending}`}>
+                Leave Pending : {total_pending}
+              </span>
+            )}
             <span className={`inline-flex items-center px-3 py-1 rounded-full font-semibold ${TONES.absent}`}>
               Absent : {total_absent}
             </span>
@@ -344,6 +358,7 @@ export default function DetailedAbsentReport() {
                 "Present",
                 "Leave",
                 "Official Work",
+                "Leave Pending",
                 "Absent",
                 "Attendance %",
                 "Summary",
@@ -357,6 +372,7 @@ export default function DetailedAbsentReport() {
                   row.total_present,
                   row.total_leave,
                   row.total_official_work,
+                  row.total_pending,
                   row.total_absent,
                   percentText(row.attendance_percentage),
                   row.status,

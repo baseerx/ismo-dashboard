@@ -3,6 +3,7 @@ from django.http import JsonResponse, FileResponse
 from django.conf import settings
 from django.core.files.base import ContentFile
 from .models import LeaveActionLog, LeaveModel, LeaveTypeCountModel
+from .day_rules import off_day_refusal
 from .permissions import applicant_refusal
 from .workflow import log_step, viewer
 from django.views.decorators.http import require_GET,require_POST
@@ -1706,35 +1707,19 @@ def create_leave_request(request):
         requested_days = (end_date - start_date).days + 1
 
         # --------------------------------------------------
-        # WEEKEND / PUBLIC HOLIDAY CHECK
-        # Weekends and public holidays are allowed when "sandwiched" inside a
-        # leave request (i.e. at least one working day is actually being taken
-        # off). This lets a leave span an intervening public holiday — e.g.
-        # 23 Jul -> 21 Aug across the 14th Aug holiday.
-        # Only a request made up *entirely* of weekend / public holiday day(s)
-        # is rejected, since that isn't a real leave.
+        # WEEKEND / PUBLIC HOLIDAY CHECK (leaves/day_rules.py)
+        # Weekends and holidays sandwiched inside a leave are fine. A leave of
+        # only weekend / holiday day(s) is refused, except for shift
+        # employees, who work weekends and holidays on their roster.
         # --------------------------------------------------
         holiday_dates = set(
             Holiday.objects.filter(
                 date__gte=start_date, date__lte=end_date
             ).values_list("date", flat=True)
         )
-
-        has_working_day = False
-        day_cursor = start_date
-        while day_cursor <= end_date:
-            is_weekend = day_cursor.weekday() in (5, 6)  # Saturday/Sunday
-            is_holiday = day_cursor in holiday_dates
-            if not is_weekend and not is_holiday:
-                has_working_day = True
-                break
-            day_cursor += timedelta(days=1)
-
-        if not has_working_day:
-            return JsonResponse(
-                {"error": "Leave cannot be applied only for weekend or public holiday day(s)"},
-                status=400
-            )
+        refusal = off_day_refusal(erp_id, start_date, end_date, holiday_dates, "Leave")
+        if refusal:
+            return JsonResponse({"error": refusal}, status=400)
 
         # --------------------------------------------------
         # DUPLICATE / CONFLICTING LEAVE CHECK (SAME DATES)

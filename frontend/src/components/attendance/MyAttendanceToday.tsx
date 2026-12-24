@@ -23,7 +23,7 @@ type MyAttendance = {
   late_status: string; // "Late" | "On Time" | "-"
   early_status: string; // "Early" | "On Time" | "-"
   flag: string; // "Present" | "Absent" | leave type | holiday name | "Weekend"
-  flag_type: "present" | "leave" | "official" | "holiday" | "weekend" | "absent";
+  flag_type: "present" | "leave" | "pending" | "official" | "holiday" | "weekend" | "absent";
 };
 
 // Map the server-side day status to a colour + accent so the whole card
@@ -43,6 +43,13 @@ const STATUS_THEME: Record<
     dot: "bg-warning-500",
     ring: "ring-warning-500/30",
     gradient: "from-warning-500/10 to-transparent",
+  },
+  // Leave / official work applied today, awaiting approval: not absent.
+  pending: {
+    badge: "warning",
+    dot: "bg-orange-500",
+    ring: "ring-orange-500/30",
+    gradient: "from-orange-500/10 to-transparent",
   },
   official: {
     badge: "info",

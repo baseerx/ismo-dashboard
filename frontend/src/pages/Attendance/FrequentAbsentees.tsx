@@ -37,6 +37,8 @@ export type Row = {
   present_days: number;
   leave_days: number;
   official_days: number;
+  /** Working days with a leave / official work application awaiting approval. */
+  pending_days: number;
   absent_days: number;
   absence_percentage: number;
   attendance_percentage: number | null;
@@ -174,6 +176,7 @@ export default function FrequentAbsentees() {
     { accessorKey: "present_days", header: "Present" },
     { accessorKey: "leave_days", header: "Approved Leave" },
     { accessorKey: "official_days", header: "Official Work" },
+    { accessorKey: "pending_days", header: "Leave Pending" },
     {
       accessorKey: "absent_days",
       header: "Absent (Unexplained)",
@@ -338,7 +341,7 @@ export default function FrequentAbsentees() {
               onExportExcel={exportExcel}
               getExportHeaders={() => [
                 "ERP ID", "Name", "Designation", "Grade", "Section", "Biometric", "Working Days", "Present",
-                "Approved Leave", "Official Work", "Absent (Unexplained)", "Absence %", "Attendance %",
+                "Approved Leave", "Official Work", "Leave Pending", "Absent (Unexplained)", "Absence %", "Attendance %",
                 "Longest Absent Streak (days)", "Absent on Mon / Fri", "Missing Check-in",
                 "Missing Check-out", "Late Arrivals", "Weekend / Holiday Days Worked",
                 "Last Attendance", "Absent Dates",
@@ -346,7 +349,7 @@ export default function FrequentAbsentees() {
               getExportRows={(data) =>
                 data.map((row) => [
                   row.erp_id, row.name, row.designation, row.grade, row.section, biometricLabel(row.biometric_registered), row.working_days,
-                  row.present_days, row.leave_days, row.official_days, row.absent_days,
+                  row.present_days, row.leave_days, row.official_days, row.pending_days ?? 0, row.absent_days,
                   `${row.absence_percentage.toFixed(1)}%`,
                   row.attendance_percentage == null ? "-" : `${row.attendance_percentage.toFixed(1)}%`,
                   row.longest_absent_streak, row.absent_around_weekend, row.missing_checkin,

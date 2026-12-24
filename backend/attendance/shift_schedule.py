@@ -38,6 +38,7 @@ from django.http import JsonResponse
 from sqlalchemy import bindparam, text
 
 from .jamshoro_shifts import _date, _fmt, _hours, _parse
+from .leave_cover import PENDING, pending_label
 
 REPORT_MAX_DAYS = 62
 
@@ -152,9 +153,11 @@ class ShiftSchedule:
                 else:
                     status, status_type = "Off-Roster Duty", "extra"
             elif covering(leaves, member.erp_id, day):
-                status, status_type = covering(leaves, member.erp_id, day), "leave"
+                status = covering(leaves, member.erp_id, day)
+                status_type = "pending" if status.startswith(PENDING) else "leave"
             elif covering(official, member.erp_id, day):
-                status, status_type = covering(official, member.erp_id, day), "official"
+                status = covering(official, member.erp_id, day)
+                status_type = "pending" if status.startswith(PENDING) else "official"
             elif now < start + LATE_GRACE:
                 status, status_type = "Not yet reached", "future"
             else:
@@ -237,7 +240,7 @@ class ShiftSchedule:
                 "erp_id": row["erp_id"], "name": row["name"], "group": row["group"],
                 "role": row["role"], "mobile": row.get("mobile", ""), "designation": row["designation"],
                 "rostered_duties": 0, "morning_duties": 0, "evening_duties": 0, "night_duties": 0,
-                "present": 0, "absent": 0, "leave": 0, "official": 0, "future": 0,
+                "present": 0, "absent": 0, "leave": 0, "pending": 0, "official": 0, "future": 0,
                 "late_in": 0, "early_out": 0, "missing_checkout": 0,
                 "extra_duties": 0, "worked_hours": 0.0, "attendance_percentage": None,
             })
@@ -277,6 +280,7 @@ class ShiftSchedule:
                 "present": sum(1 for r in mine if r["status_type"] == "present"),
                 "absent": sum(1 for r in mine if r["status_type"] == "absent"),
                 "leave": sum(1 for r in mine if r["status_type"] == "leave"),
+                "pending": sum(1 for r in mine if r["status_type"] == "pending"),
                 "late_in": sum(1 for r in mine if r["late_in"]),
                 "attendance_percentage": round(attended * 100.0 / len(due), 1) if due else None,
             })
@@ -366,16 +370,23 @@ def load(session, erp_ids, fromdate, todate):
             stamps.append(row.timestamp)
 
     def approved(table):
+        """Approved applications, then still-pending ones (not short leave)
+        labelled "Leave Pending (<type>)"; rejected / cancelled are ignored."""
         found = {}
         for row in session.execute(text(f"""
-            SELECT erp_id, leave_type, start_date, end_date FROM {table}
-            WHERE status = 'approved' AND erp_id IN :ids
+            SELECT erp_id, leave_type, start_date, end_date, LOWER(status) AS status FROM {table}
+            WHERE (LOWER(status) = 'approved'
+                   OR (LOWER(status) = 'pending'
+                       AND LOWER(LTRIM(RTRIM(ISNULL(leave_type, '')))) <> 'short leave'))
+              AND erp_id IN :ids
               AND CAST(start_date AS DATE) <= :t AND CAST(end_date AS DATE) >= :f
+            ORDER BY CASE WHEN LOWER(status) = 'approved' THEN 0 ELSE 1 END
         """).bindparams(bindparam("ids", expanding=True)), {
             "ids": erp_ids, "f": fromdate - timedelta(days=1), "t": todate,
         }):
+            label = pending_label(row.leave_type) if row.status == "pending" else row.leave_type
             found.setdefault(row.erp_id, []).append(
-                (_date(row.start_date), _date(row.end_date), row.leave_type))
+                (_date(row.start_date), _date(row.end_date), label))
         return found
 
     return employees, punches, approved("leaves"), approved("official_work_leaves")
