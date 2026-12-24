@@ -66,7 +66,10 @@ const SearchableDropdown: React.FC<SearchableDropdownProps> = ({
     return () => document.removeEventListener("mousedown", handleClickOutside);
   }, []);
 
-  const inputClasses = `h-11 w-full rounded-lg border px-4 py-2.5 text-sm shadow-theme-xs placeholder:text-gray-400 focus:outline-hidden focus:ring-3 
+  // Room on the left for the search icon and on the right for the chevron, so
+  // the field reads as "type to search, pick from a list" rather than a plain
+  // text box.
+  const inputClasses = `h-11 w-full cursor-pointer rounded-lg border pl-10 pr-10 py-2.5 text-sm focus:cursor-text shadow-theme-xs placeholder:text-gray-400 focus:outline-hidden focus:ring-3 
     ${
       disabled
         ? "text-gray-500 border-gray-300 opacity-40 bg-gray-100 cursor-not-allowed dark:bg-gray-800 dark:text-gray-400"
@@ -93,40 +96,96 @@ const SearchableDropdown: React.FC<SearchableDropdownProps> = ({
       {label && (
         <label
           htmlFor={id}
-          className="mb-1 block text-sm font-medium text-gray-700 dark:text-gray-300"
+          className="mb-1 flex items-center gap-2 text-sm font-medium text-gray-700 dark:text-gray-300"
         >
-          {label}
+          <span>{label}</span>
+          {!disabled && (
+            <span className="inline-flex items-center gap-1 rounded-full bg-brand-50 px-2 py-0.5 text-[10px] font-medium uppercase tracking-wide text-brand-600 dark:bg-brand-500/15 dark:text-brand-400">
+              <svg className="size-3" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                <path d="M9 15.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13ZM17.5 17.5l-3.9-3.9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+              </svg>
+              Searchable
+            </span>
+          )}
         </label>
       )}
-      <input
-        type="text"
-        id={id}
-        className={inputClasses}
-        placeholder={placeholder}
-        value={query}
-        onChange={(e) => {
-          setQuery(e.target.value);
-          setIsOpen(true);
-        }}
-        onClick={() => setIsOpen(true)}
-        disabled={disabled}
-      />
+      <div className="relative">
+        {/* Search icon: the field can be typed into to filter the list. */}
+        <span className="pointer-events-none absolute inset-y-0 left-0 flex items-center pl-3.5 text-gray-400 dark:text-gray-500">
+          <svg className="size-4" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+            <path d="M9 15.5a6.5 6.5 0 1 0 0-13 6.5 6.5 0 0 0 0 13ZM17.5 17.5l-3.9-3.9" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </span>
+        <input
+          type="text"
+          id={id}
+          className={inputClasses}
+          placeholder={placeholder}
+          title={disabled ? undefined : "Type to search, then pick from the list"}
+          autoComplete="off"
+          role="combobox"
+          aria-expanded={isOpen}
+          aria-autocomplete="list"
+          value={query}
+          onChange={(e) => {
+            setQuery(e.target.value);
+            setIsOpen(true);
+          }}
+          onClick={() => setIsOpen(true)}
+          disabled={disabled}
+        />
+        {/* Chevron: there is a list to choose from. Clicks pass through to the input. */}
+        <span className="pointer-events-none absolute inset-y-0 right-0 flex items-center pr-3.5 text-gray-500 dark:text-gray-400">
+          <svg
+            className={`size-4 transition-transform duration-200 ${isOpen ? "rotate-180" : ""}`}
+            viewBox="0 0 20 20"
+            fill="none"
+            aria-hidden="true"
+          >
+            <path d="m5 7.5 5 5 5-5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+          </svg>
+        </span>
+      </div>
 
       {isOpen && filteredOptions.length > 0 && (
-        <ul className="absolute z-10 mt-1 w-full max-h-52 overflow-auto rounded-md bg-white shadow-lg dark:bg-gray-800 border dark:border-gray-700">
-          {filteredOptions.map((option) => (
-            <li
-              key={option.value}
-              className="cursor-pointer px-4 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-700 dark:text-white"
-              onClick={() => {
-                onChange?.(option.value);
-                setIsOpen(false);
-              }}
-            >
-              {option.label}
-            </li>
-          ))}
+        <ul
+          role="listbox"
+          className="absolute z-10 mt-1 w-full max-h-52 overflow-auto rounded-lg border border-gray-200 bg-white py-1 shadow-lg dark:border-gray-700 dark:bg-gray-800"
+        >
+          {filteredOptions.map((option) => {
+            const selected = option.value === value;
+            return (
+              <li
+                key={option.value}
+                role="option"
+                aria-selected={selected}
+                className={`flex cursor-pointer items-center justify-between gap-2 px-4 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-700 ${
+                  selected
+                    ? "bg-brand-50 font-medium text-brand-600 dark:bg-brand-500/15 dark:text-brand-400"
+                    : "text-gray-700 dark:text-white"
+                }`}
+                onClick={() => {
+                  onChange?.(option.value);
+                  setIsOpen(false);
+                }}
+              >
+                <span>{option.label}</span>
+                {selected && (
+                  <svg className="size-4 shrink-0" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                    <path d="m4.5 10.5 3.5 3.5 7.5-8" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                )}
+              </li>
+            );
+          })}
         </ul>
+      )}
+
+      {/* Typed something that matches nothing: say so rather than show nothing. */}
+      {isOpen && query.trim() !== "" && filteredOptions.length === 0 && options.length > 0 && (
+        <div className="absolute z-10 mt-1 w-full rounded-lg border border-gray-200 bg-white px-4 py-3 text-sm text-gray-500 shadow-lg dark:border-gray-700 dark:bg-gray-800 dark:text-gray-400">
+          No matches for "{query}"
+        </div>
       )}
 
       {hint && (

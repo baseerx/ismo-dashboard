@@ -260,7 +260,20 @@ export default function Home() {
           </p>
         </div>
 
-        <div className="flex items-center gap-3">
+        <div className="flex flex-wrap items-center gap-3">
+          {/* Straight to the Individual Detailed Report: everyone's own
+              attendance (ERP 546 can pick any employee there). */}
+          <button
+            type="button"
+            onClick={() => navigate("/attendance/individual-detailed-report")}
+            className="inline-flex items-center gap-2 rounded-lg bg-brand-500 px-4 py-2.5 text-sm font-medium text-white shadow-theme-xs transition hover:bg-brand-600 focus:outline-none focus:ring-3 focus:ring-brand-500/30"
+          >
+            <TimeIcon className="size-4" />
+            My Detailed Attendance Report
+            <svg className="size-4" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+              <path d="M4.5 10h11m-4.5-4.5L15.5 10 11 14.5" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round" />
+            </svg>
+          </button>
           {canViewOrg && (
             <div className="flex items-center gap-2 rounded-lg border border-gray-200 p-1 dark:border-gray-800">
               <Button

@@ -1,8 +1,9 @@
 """Individual Detailed Report: the signed-in employee's own attendance.
 
-The employee is taken from the sign-in token, never from the request body, so
-nobody can read another employee's attendance through this endpoint - an
-`erp_id` sent by the browser is ignored.
+The employee is taken from the sign-in token, so nobody can read another
+employee's attendance through this endpoint - an `erp_id` sent by the browser
+is ignored. The one exception is the leave administrator (ERP 546, see
+leaves/permissions.py), who may pass `erp_id` to see any active employee.
 
 Days and averages come from the same helpers as the Section and Section Monthly
 reports (section_day_records / summarize_by_employee in views.py), so all
@@ -26,6 +27,7 @@ from django.views.decorators.http import require_POST
 
 from db import SessionLocal
 from jobs.permissions import identity_from_request
+from leaves.permissions import is_leave_admin
 
 from .views import (
     _counts_for_average,
@@ -66,6 +68,15 @@ def my_detailed_report(request):
     except ValueError:
         return JsonResponse({"error": "Invalid JSON body"}, status=400)
 
+    # Only the leave administrator may look at someone else.
+    if is_leave_admin(erp_id) and data.get("erp_id") not in (None, ""):
+        try:
+            requested = int(data["erp_id"])
+        except (TypeError, ValueError):
+            return JsonResponse({"error": "Unknown employee."}, status=400)
+        if requested > 0:
+            erp_id = requested
+
     fromdate, todate = _parse(data.get("fromdate")), _parse(data.get("todate"))
     if not fromdate or not todate:
         return JsonResponse({"error": "From date and to date are required."}, status=400)
@@ -89,7 +100,7 @@ def my_detailed_report(request):
 
     if not days:
         return JsonResponse(
-            {"error": "No active employee record was found for your account."}, status=404
+            {"error": "No active employee record was found for this employee."}, status=404
         )
 
     for day in days:

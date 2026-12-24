@@ -8,11 +8,15 @@ import moment from "moment";
 import { ToastContainer, toast } from "react-toastify";
 import { ColumnDef } from "@tanstack/react-table";
 import DatePicker from "../../components/form/date-picker";
+import SearchableDropdown from "../../components/form/input/SearchableDropDown";
+import Label from "../../components/form/Label";
+import { isLeaveAdmin } from "../../utils/sectionHead";
 
 /**
  * Individual Detailed Report - the signed-in employee's own attendance for a
  * date range. The server works out who is asking from the sign-in token, so
- * this page cannot show anyone else's attendance.
+ * this page cannot show anyone else's attendance - except for the leave
+ * administrator (ERP 546), who picks any active employee from a dropdown.
  *
  * Averages follow the Section Report rules (worked out on the server): only
  * days with both a check-in and a check-out count, full leave days do not, and
@@ -114,6 +118,29 @@ export default function MyDetailedReport() {
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
+  // ERP 546 may choose whose report to see; everyone else sees their own.
+  const user = JSON.parse(localStorage.getItem("user") || "{}");
+  const admin = isLeaveAdmin(user.erpid);
+  const [selectedErp, setSelectedErp] = useState<string>(String(user.erpid ?? ""));
+  const [employeeOptions, setEmployeeOptions] = useState<{ label: string; value: string }[]>([]);
+
+  useEffect(() => {
+    if (!admin) return;
+    axios
+      .get("/users/employees/")
+      .then((response) => {
+        const list = (Array.isArray(response.data) ? response.data : [])
+          .filter((e: { flag?: number | string | null }) => e.flag === undefined || e.flag === null || Number(e.flag) === 1)
+          .sort((a: { name: string }, b: { name: string }) => String(a.name).localeCompare(String(b.name)))
+          .map((e: { name: string; erp_id: number | string }) => ({
+            label: `${e.name} (${e.erp_id})`,
+            value: String(e.erp_id),
+          }));
+        setEmployeeOptions(list);
+      })
+      .catch(() => toast.error("The employee list could not be loaded"));
+  }, [admin]);
+
   useEffect(() => {
     if (!fromdate || !todate) return;
     if (fromdate > todate) {
@@ -127,7 +154,7 @@ export default function MyDetailedReport() {
         const token = localStorage.getItem("token");
         const response = await axios.post(
           "/attendance/my-detailed/",
-          { fromdate, todate },
+          admin ? { fromdate, todate, erp_id: selectedErp } : { fromdate, todate },
           { headers: token ? { Authorization: `Bearer ${token}` } : undefined }
         );
         if (cancelled) return;
@@ -151,7 +178,7 @@ export default function MyDetailedReport() {
     return () => {
       cancelled = true;
     };
-  }, [fromdate, todate]);
+  }, [fromdate, todate, selectedErp]); // eslint-disable-line react-hooks/exhaustive-deps
 
   const rows: Row[] = useMemo(
     () =>
@@ -268,7 +295,34 @@ export default function MyDetailedReport() {
               : "Your own attendance for the dates you choose."
           }
         >
-          <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-2">
+          <div className="mb-4 grid grid-cols-1 gap-3 md:grid-cols-3">
+            {admin ? (
+              <SearchableDropdown
+                id="my-report-employee"
+                label="Employee"
+                placeholder="Search an employee by name or ERP"
+                options={employeeOptions}
+                value={selectedErp}
+                onChange={(value) => value && setSelectedErp(String(value))}
+              />
+            ) : (
+              <div>
+                <Label htmlFor="my-report-employee">Employee</Label>
+                {/* Fixed to the signed-in employee. */}
+                <div
+                  id="my-report-employee"
+                  className="flex h-11 items-center gap-2 rounded-lg border border-gray-200 bg-gray-50 px-4 text-sm text-gray-700 dark:border-gray-800 dark:bg-white/[0.03] dark:text-gray-300"
+                  title="You can see only your own attendance"
+                >
+                  <svg className="size-4 shrink-0 text-gray-400" viewBox="0 0 20 20" fill="none" aria-hidden="true">
+                    <path d="M6 9V6.5a4 4 0 1 1 8 0V9M5 9h10a1 1 0 0 1 1 1v6a1 1 0 0 1-1 1H5a1 1 0 0 1-1-1v-6a1 1 0 0 1 1-1Z" stroke="currentColor" strokeWidth="1.6" strokeLinecap="round" strokeLinejoin="round" />
+                  </svg>
+                  <span className="truncate">
+                    {employee ? `${employee.name} (${employee.erp_id})` : user.name || `ERP ${user.erpid ?? ""}`}
+                  </span>
+                </div>
+              </div>
+            )}
             <DatePicker
               id="my-from-date"
               defaultDate={fromdate}

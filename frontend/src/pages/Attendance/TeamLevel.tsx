@@ -344,7 +344,28 @@ export default function TeamLevel() {
                   Today, {moment(report!.today).format("dddd DD MMM YYYY")}
                 </h3>
                 <div className="grid grid-cols-2 gap-3 md:grid-cols-7">
-                  <Tile label="Team members" value={team.members} />
+                  {team.shift_members ? (
+                    // System Operation: general duty and shift staff side by side.
+                    <div className="rounded-xl border border-gray-200 bg-white p-4 dark:border-gray-800 dark:bg-white/[0.03]">
+                      <div className="text-xs font-medium uppercase tracking-wide text-gray-500 dark:text-gray-400">
+                        Team members <span className="normal-case text-gray-400">· {team.members}</span>
+                      </div>
+                      <div className="mt-1 grid grid-cols-2 divide-x divide-gray-200 dark:divide-gray-800">
+                        <div className="pr-2">
+                          <div className="text-2xl font-bold text-gray-800 dark:text-white/90">
+                            {team.members - team.shift_members}
+                          </div>
+                          <div className="text-xs text-gray-500 dark:text-gray-400">General duty</div>
+                        </div>
+                        <div className="pl-2" title="NCC / RCC(N) / Jamshoro shift staff, counted against their roster">
+                          <div className="text-2xl font-bold text-brand-600 dark:text-brand-400">{team.shift_members}</div>
+                          <div className="text-xs text-gray-500 dark:text-gray-400">Shift</div>
+                        </div>
+                      </div>
+                    </div>
+                  ) : (
+                    <Tile label="Team members" value={team.members} />
+                  )}
                   <Tile label="Present" value={team.today.present} tone="text-success-600" />
                   <Tile label="Late in" value={team.today.late} tone="text-warning-600" />
                   <Tile label="On leave" value={team.today.leave} tone="text-warning-600" />
