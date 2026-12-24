@@ -113,7 +113,9 @@ const capitalizeFirstLetter = (val:string) => {
       
            
                 punch: item.uid,
-                flag: capitalizeFirstLetter(data.status),
+                // The server's own status for the day (e.g. "Casual Leave",
+                // "Leave Pending (Training)"), not the filter that was picked.
+                flag: item.flag || capitalizeFirstLetter(data.status),
             }));
             setAttendanceData(cleanedData);
         } catch (error) {

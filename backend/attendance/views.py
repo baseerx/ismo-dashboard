@@ -2073,6 +2073,11 @@ class AttendanceView:
             covers = cover_map(session, date, date, [r.erp_id for r in result if r.uid is None]) if date else {}
             for row in result:
                 cover = covers.get((row.erp_id, datetime.strptime(str(date)[:10], "%Y-%m-%d").date())) if date else None
+                # The Absent list is the unexplained absences only: anyone on
+                # approved or pending leave / official work that day is not
+                # absent (the dashboard's Absent count works the same way).
+                if cover and status.lower() == 'absent':
+                    continue
 
                 records.append({
                     'id': row.id,
